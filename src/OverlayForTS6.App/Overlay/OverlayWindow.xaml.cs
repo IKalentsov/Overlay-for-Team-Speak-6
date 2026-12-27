@@ -23,6 +23,7 @@ public partial class OverlayWindow : Window
     private readonly ObservableCollection<RowViewModel> _rows = [];
 
     private DispatcherTimer? _moveTimer;
+    private OverlayOptions? _theme;
     private bool _moveMode;
     private bool _dragging;
     private Point _dragOrigin;
@@ -55,6 +56,12 @@ public partial class OverlayWindow : Window
 
     public void ApplyTheme(OverlayOptions options)
     {
+        if (_theme == options)
+        {
+            return;
+        }
+
+        _theme = _moveMode ? null : options;
         // ширина окна — по самому длинному нику, но не больше width из конфига (§8)
         MaxWidth = options.Width;
         if (!_moveMode)
@@ -290,6 +297,8 @@ public partial class OverlayWindow : Window
         }
 
         _moveMode = false;
+        // После отмены перетаскивания восстановим позицию из конфига при обновлении строк.
+        _theme = null;
         _moveTimer?.Stop();
         _moveTimer = null;
         Cursor = Cursors.Arrow;

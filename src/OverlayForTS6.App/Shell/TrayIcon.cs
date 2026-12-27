@@ -18,6 +18,9 @@ public sealed class TrayIcon : IDisposable
     private readonly Icon _liveIcon;
     private readonly Icon _idleIcon;
     private ToolStripMenuItem? _loggingItem;
+    private readonly ToolStripMenuItem _update = new("Обновить") { Visible = false };
+    private readonly ToolStripMenuItem _later = new("Позже") { Visible = false };
+    private Action<bool>? _respond;
 
     public TrayIcon(ILog log)
     {
@@ -59,6 +62,26 @@ public sealed class TrayIcon : IDisposable
 
     public event EventHandler? ExitClicked;
 
+    public void OfferUpdate(string tag, Action<bool> respond)
+    {
+        _respond = respond;
+        _update.Text = $"Обновить до {tag}";
+        _update.Visible = _later.Visible = true;
+        ShowMessage("Доступно обновление", $"Версия {tag}. Выберите «Обновить» или «Позже» в меню трея.");
+    }
+
+    public void ClearUpdate()
+    {
+        _update.Visible = _later.Visible = false;
+        _respond = null;
+    }
+
+    private void Respond(bool consent)
+    {
+        _respond?.Invoke(consent);
+        ClearUpdate();
+    }
+
     public void SetStatus(string status, bool live)
     {
         _icon.Icon = live ? _liveIcon : _idleIcon;
@@ -90,6 +113,10 @@ public sealed class TrayIcon : IDisposable
     private ContextMenuStrip BuildMenu()
     {
         var menu = new ContextMenuStrip();
+        _update.Click += (_, _) => Respond(true);
+        _later.Click += (_, _) => Respond(false);
+        menu.Items.Add(_update);
+        menu.Items.Add(_later);
         menu.Items.Add(Item("Проверить подключение", () => CheckConnectionClicked?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(Item("Переместить оверлей", () => MoveOverlayClicked?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(Item("Показать/скрыть оверлей", () => ToggleVisibleClicked?.Invoke(this, EventArgs.Empty)));

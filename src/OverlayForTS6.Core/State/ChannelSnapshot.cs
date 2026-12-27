@@ -29,7 +29,12 @@ public sealed record ChannelSnapshot(
 
     public string CurrentChannelName => CurrentChannel?.Name ?? (InChannel ? $"channel {CurrentChannelId}" : "");
 
-    public IReadOnlyList<ChannelClient> CurrentChannelClients => InChannel
-        ? Clients.Where(client => client.ChannelId == CurrentChannelId).ToList()
-        : [];
+    public IReadOnlyList<ChannelClient> CurrentChannelClients
+    {
+        get
+        {
+            var channelId = CurrentChannelId;
+            return channelId == 0 ? [] : Clients.Where(client => client.ChannelId == channelId).ToList();
+        }
+    }
 }

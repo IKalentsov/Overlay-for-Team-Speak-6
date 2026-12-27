@@ -51,7 +51,7 @@ public sealed class RemoteAppsClientTests
 
         var snapshot = await client.ConnectAsync(ct.Token);
 
-        await authRequested.Task.WaitAsync(Timeout);
+        await authRequested.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(FakeTs6Frames.ApiKey, snapshot.ApiKey);
         var connection = Assert.Single(snapshot.Connections);
         Assert.Equal(12, connection.Clients.Count);
@@ -61,7 +61,7 @@ public sealed class RemoteAppsClientTests
         Assert.Equal(2, connection.Channels.Count);
         Assert.Equal("General", connection.Channels[0].Name);
 
-        var received = Assert.IsType<TalkStatusChangedEvent>(await eventTask.Task.WaitAsync(Timeout));
+        var received = Assert.IsType<TalkStatusChangedEvent>(await eventTask.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken));
         Assert.Equal(3, received.ClientId);
         Assert.True(received.Talking);
 
@@ -98,7 +98,7 @@ public sealed class RemoteAppsClientTests
 
         _ = await client.ConnectAsync(ct.Token);
 
-        var received = await eventTask.Task.WaitAsync(Timeout);
+        var received = await eventTask.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(5, received.ClientId);
         Assert.Equal("Player 05 muted", received.Properties.Nickname);
         Assert.True(received.Properties.InputMuted);
@@ -171,7 +171,7 @@ public sealed class RemoteAppsClientTests
         _ = await client.ConnectAsync(ct.Token);
         await server.SendTalkAsync(3, 1);
 
-        var received = await eventTask.Task.WaitAsync(Timeout);
+        var received = await eventTask.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(3, received.ClientId);
         Assert.Equal(1, received.Status);
         Assert.True(received.Talking);

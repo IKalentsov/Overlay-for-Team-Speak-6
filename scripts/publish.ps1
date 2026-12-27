@@ -1,4 +1,4 @@
-# Релизная сборка (ARCHITECTURE §13): один self-contained exe, win-x64, ReadyToRun, без trimming.
+# Релизная сборка (ARCHITECTURE §13): один self-contained exe, win-x64, без ReadyToRun и trimming.
 # Результат: src/OverlayForTS6.App/bin/Release/net10.0-windows/win-x64/publish/OverlayForTS6.exe
 # Запуск: pwsh scripts/publish.ps1            (тесты + publish)
 #         pwsh scripts/publish.ps1 -NoTest    (только publish)
