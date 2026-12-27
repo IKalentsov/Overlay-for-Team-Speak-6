@@ -1,0 +1,19 @@
+{
+  "type": "clientPropertiesUpdated",
+  "payload": {
+    "connectionId": 7,
+    "clientId": 7,
+    "properties": {
+      "nickname": "Alice (AFK)",
+      "uniqueIdentifier": "uid-alice-7",
+      "inputMuted": true,
+      "inputHardware": true,
+      "inputDeactivated": false,
+      "outputMuted": true,
+      "outputOnlyMuted": false,
+      "isMuted": false,
+      "away": true,
+      "flagTalking": false
+    }
+  }
+}

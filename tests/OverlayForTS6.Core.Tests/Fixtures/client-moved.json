@@ -1,0 +1,23 @@
+{
+  "type": "clientMoved",
+  "payload": {
+    "connectionId": 7,
+    "clientId": 7,
+    "oldChannelId": 102,
+    "newChannelId": 103,
+    "type": 1,
+    "visibility": 0,
+    "properties": {
+      "nickname": "Alice",
+      "uniqueIdentifier": "uid-alice-7",
+      "inputMuted": false,
+      "inputHardware": true,
+      "inputDeactivated": false,
+      "outputMuted": false,
+      "outputOnlyMuted": false,
+      "isMuted": false,
+      "away": false,
+      "flagTalking": false
+    }
+  }
+}

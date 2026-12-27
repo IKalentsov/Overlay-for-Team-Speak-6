@@ -1,0 +1,29 @@
+{
+  "teamSpeak": {
+    "processName": "TeamSpeak",
+    "host": "127.0.0.1",
+    "port": 5899,
+    "apiKey": ""
+  },
+  "overlay": {
+    "x": 40,
+    "y": 40,
+    "width": 320,
+    "maxRows": 12,
+    "opacityIdle": 0.35,
+    "opacityTalking": 1,
+    "background": "#73000000",
+    "cornerRadius": 6,
+    "fontFamily": "Segoe UI",
+    "fontSize": 13,
+    "rowHeight": 22,
+    "padding": 8,
+    "rowGap": 3,
+    "showSelf": true
+  },
+  "hotkeys": {
+    "moveMode": "Ctrl+Alt+F10",
+    "toggleVisible": "Ctrl+Alt+F9"
+  },
+  "logLevel": "off"
+}

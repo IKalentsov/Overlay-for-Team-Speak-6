@@ -1,0 +1,8 @@
+{
+  "type": "connectStatusChanged",
+  "payload": {
+    "connectionId": 7,
+    "status": 0,
+    "error": 0
+  }
+}
