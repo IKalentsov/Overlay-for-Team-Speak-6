@@ -1,0 +1,9 @@
+{
+  "type": "talkStatusChanged",
+  "payload": {
+    "connectionId": 7,
+    "clientId": 7,
+    "status": 1,
+    "isWhisper": false
+  }
+}

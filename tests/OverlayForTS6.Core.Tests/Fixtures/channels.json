@@ -1,0 +1,27 @@
+{
+  "type": "channels",
+  "payload": {
+    "connectionId": 7,
+    "info": {
+      "rootChannels": [
+        {
+          "id": 101,
+          "parentId": 0,
+          "order": 0,
+          "properties": {
+            "name": "Lobby renamed"
+          }
+        },
+        {
+          "id": 102,
+          "parentId": 0,
+          "order": 1,
+          "properties": {
+            "name": "Gaming (new)"
+          }
+        }
+      ],
+      "subChannels": {}
+    }
+  }
+}

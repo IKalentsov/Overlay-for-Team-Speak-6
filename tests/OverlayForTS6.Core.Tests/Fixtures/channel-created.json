@@ -1,0 +1,12 @@
+{
+  "type": "channelCreated",
+  "payload": {
+    "connectionId": 7,
+    "channelId": 104,
+    "parentId": "102",
+    "properties": {
+      "name": "Squad B",
+      "order": "2"
+    }
+  }
+}

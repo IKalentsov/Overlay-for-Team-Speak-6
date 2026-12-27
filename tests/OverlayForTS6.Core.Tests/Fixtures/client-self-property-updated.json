@@ -1,0 +1,9 @@
+{
+  "type": "clientSelfPropertyUpdated",
+  "payload": {
+    "connectionId": 7,
+    "flag": "inputMuted",
+    "newValue": true,
+    "oldValue": false
+  }
+}
