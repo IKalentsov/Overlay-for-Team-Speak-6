@@ -17,7 +17,7 @@ with the user before the edit; the executor of a task does not rewrite the docum
 ## What to check
 
 Concrete paths, layers and prohibitions come from the **active project** (`ARCHITECTURE.md`,
-`.dsh/AGENTS.md`, `WORKFLOW.md`), not from memory:
+`AGENTS.md`, `WORKFLOW.md`), not from memory:
 
 - the actual project and folder layout matches `ARCHITECTURE.md`;
 - the dependency direction between layers is intact;
@@ -39,7 +39,7 @@ After any change to structure, contracts, the stack or the package set, update
 2. Read the actual structure (glob/grep) instead of relying on memory.
 3. Compare and record the divergences as a list.
 4. Update `ARCHITECTURE.md` (and the related process documents), stating the changes.
-5. Service directories (`.git`, `.dsh`, `.vscode`, `.vs`, `bin`, `obj`, `node_modules`) are
+5. Service directories (`.git`, `.agents`, `.vscode`, `.vs`, `bin`, `obj`, `node_modules`) are
    not walked without need — only when the check is impossible without them.
 
 ## Finding registry

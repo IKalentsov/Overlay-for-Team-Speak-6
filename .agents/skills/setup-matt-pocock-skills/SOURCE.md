@@ -33,6 +33,6 @@ companion the source ships next to `SKILL.md`; DSH does not read it.
 
 A one-off setup skill: it prepares a repository for the upstream process and writes
 `AGENTS.md`, not `CLAUDE.md`. It is not part of day-to-day work, and a project that already
-has its own `.dsh/AGENTS.md` does not need it.
+has its own `AGENTS.md` does not need it.
 
 Local copy, no auto-update: refresh by hand when the source changes.
