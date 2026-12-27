@@ -1,0 +1,33 @@
+name: Reserve pull requests to master for the owner
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    if: github.event.pull_request.user.id != github.event.repository.owner.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Only read GitHub metadata. Never check out or run code from the PR.
+      - name: Close external PRs still targeting master
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          $path = "repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER"
+          $pr = gh api $path | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the pull request' }
+
+          # The author may have changed the base to develop while this job was queued.
+          if ($pr.state -eq 'open' -and $pr.base.ref -ceq 'master' -and
+              $pr.user.id -ne $pr.base.repo.owner.id) {
+            gh api --method PATCH $path -f state=closed --silent
+            if ($LASTEXITCODE -ne 0) { throw 'Could not close the pull request' }
+          }
