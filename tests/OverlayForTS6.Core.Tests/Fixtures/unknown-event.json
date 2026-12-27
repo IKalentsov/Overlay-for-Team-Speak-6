@@ -1,0 +1,12 @@
+{
+  "type": "serverPropertiesUpdated",
+  "payload": {
+    "connectionId": 7,
+    "properties": {
+      "nickname": "Ilya",
+      "unknownFutureField": {
+        "nested": true
+      }
+    }
+  }
+}
