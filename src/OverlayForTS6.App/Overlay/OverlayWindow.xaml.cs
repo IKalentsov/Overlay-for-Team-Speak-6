@@ -23,6 +23,7 @@ public partial class OverlayWindow : Window
     private readonly ObservableCollection<RowViewModel> _rows = [];
 
     private DispatcherTimer? _moveTimer;
+    private OverlayOptions? _theme;
     private bool _moveMode;
     private bool _dragging;
     private Point _dragOrigin;
@@ -55,6 +56,12 @@ public partial class OverlayWindow : Window
 
     public void ApplyTheme(OverlayOptions options)
     {
+        if (_theme == options)
+        {
+            return;
+        }
+
+        _theme = _moveMode ? null : options;
         // ширина окна — по самому длинному нику, но не больше width из конфига (§8)
         MaxWidth = options.Width;
         if (!_moveMode)

@@ -9,6 +9,15 @@ public sealed class ChannelReducerTests
     private static ChannelSnapshot Snapshot() => ChannelReducer.FromAuth(Fixture.Auth());
 
     [Fact]
+    public void RepeatedTalkStatus_DoesNotPublishAnotherSnapshot()
+    {
+        var talk = new TalkStatusChangedEvent(7, 42, 1, false);
+        var snapshot = ChannelReducer.Apply(Snapshot(), talk);
+
+        Assert.Same(snapshot, ChannelReducer.Apply(snapshot, talk));
+    }
+
+    [Fact]
     public void Moved_NewClient_IsAppendedToTheEnd()
     {
         var properties = new ClientProperties(

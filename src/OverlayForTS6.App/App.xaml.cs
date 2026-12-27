@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net.Http;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
 using OverlayForTS6.App.Overlay;
@@ -7,6 +9,7 @@ using OverlayForTS6.Core.Config;
 using OverlayForTS6.Core.Logging;
 using OverlayForTS6.Core.State;
 using OverlayForTS6.Core.TeamSpeak;
+using OverlayForTS6.Core.Updates;
 
 namespace OverlayForTS6.App;
 
@@ -27,6 +30,8 @@ public partial class App : Application
     private SingleInstance? _singleInstance;
     private Hotkeys? _hotkeys;
     private DispatcherTimer? _idleTimer;
+    private readonly CancellationTokenSource _updates = new();
+    private Task? _updateTask;
 
     private readonly Dictionary<int, RowViewModel> _rowsById = [];
     private readonly List<int> _loggedClientIds = [];
@@ -109,6 +114,39 @@ public partial class App : Application
         _idleTimer.Tick += OnIdleTimerTick;
 
         _ = StartConnectionAsync();
+        _updateTask = Task.Run(() => MonitorReleasesAsync(_updates.Token));
+    }
+
+    private async Task MonitorReleasesAsync(CancellationToken token)
+    {
+        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OverlayForTS6", "next-check");
+        var check = new ReleaseCheck(statePath, version);
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                ReleaseResult result;
+                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 4_194_304 })
+                {
+                    result = await check.RunAsync(http, DateTimeOffset.UtcNow, token);
+                }
+
+                if (result.Tag is { } tag)
+                {
+                    await Dispatcher.InvokeAsync(() => _tray?.OfferUpdate(tag, consent => result.Respond(consent, Open)),
+                        DispatcherPriority.Background, token);
+                }
+
+                var delay = result.NextCheck - DateTimeOffset.UtcNow;
+                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, 86400)), token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Приложение закрывается.
+        }
     }
 
     private static LogLevel ParseLogLevel(string text) =>
@@ -232,7 +270,7 @@ public partial class App : Application
             return;
         }
 
-        if (_snapshot.InChannel)
+        if (_window is null || _snapshot.InChannel)
         {
             if (_idleTimer.IsEnabled)
             {
@@ -326,7 +364,7 @@ public partial class App : Application
     /// </summary>
     private void LogRows(ChannelSnapshot snapshot, IReadOnlyList<RowViewModel> rows)
     {
-        if (_log is null)
+        if (!_loggingEnabled || _log is null)
         {
             return;
         }
@@ -432,6 +470,8 @@ public partial class App : Application
         else
         {
             _log?.Info("logging disabled");
+            _loggedClientIds.Clear();
+            _loggedRows.Clear();
             _log?.SetMinLevel(LogLevel.Off);
             _tray?.SetLoggingEnabled(false);
         }
@@ -501,9 +541,11 @@ public partial class App : Application
         }
 
         var options = _config.Overlay;
-        var clients = _snapshot.CurrentChannelClients
-            .Where(client => options.ShowSelf || client.Id != _snapshot.SelfClientId)
-            .ToList();
+        var clients = _snapshot.CurrentChannelClients;
+        if (!options.ShowSelf)
+        {
+            clients = clients.Where(client => client.Id != _snapshot.SelfClientId).ToList();
+        }
         var selected = RowSelector.Select(clients, options.MaxRows);
 
         var rows = new List<RowViewModel>(selected.Count);
@@ -713,6 +755,7 @@ public partial class App : Application
 
         _shuttingDown = true;
         _log?.Info("shutting down");
+        _updates.Cancel();
 
         _idleTimer?.Stop();
         _idleTimer = null;
@@ -721,6 +764,12 @@ public partial class App : Application
         _watcher = null;
 
         await StopConnectionAsync();
+
+        if (_updateTask is not null)
+        {
+            await _updateTask;
+        }
+        _updates.Dispose();
 
         CloseOverlayWindow();
 

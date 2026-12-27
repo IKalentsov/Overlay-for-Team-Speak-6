@@ -117,15 +117,15 @@ public sealed class TeamSpeakConnectionSupervisorTests
         };
 
         var run = supervisor.RunAsync(CancellationToken.None);
-        await live.Task.WaitAsync(Timeout);
+        await live.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Assert.Equal(3, attempts);
-        var current = await snapshot.Task.WaitAsync(Timeout);
+        var current = await snapshot.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.Equal(2, current.CurrentChannelClients.Count);
 
         // дальше сеанс не нужен: закрываем сокет, супервизор должен завершиться
         supervisor.Cancel();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await supervisor.DisposeAsync();
     }
 
@@ -157,13 +157,13 @@ public sealed class TeamSpeakConnectionSupervisorTests
         };
 
         var run = supervisor.RunAsync(CancellationToken.None);
-        var status = await pending.Task.WaitAsync(Timeout);
+        var status = await pending.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Assert.Equal("auth pending", status.Message);
         Assert.True(log.Contains("auth pending"));
 
         supervisor.Cancel();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await supervisor.DisposeAsync();
     }
 
@@ -232,12 +232,12 @@ public sealed class TeamSpeakConnectionSupervisorTests
         };
 
         var run = supervisor.RunAsync(CancellationToken.None);
-        await live.Task.WaitAsync(Timeout);
+        await live.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         process.Exit();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
-        var snapshot = await empty.Task.WaitAsync(Timeout);
+        var snapshot = await empty.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.False(snapshot.InChannel);
         Assert.Empty(snapshot.Clients);
         Assert.True(log.Contains("ts process exited"));
@@ -274,14 +274,14 @@ public sealed class TeamSpeakConnectionSupervisorTests
         };
 
         var run = supervisor.RunAsync(CancellationToken.None);
-        await live.Task.WaitAsync(Timeout);
+        await live.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         client.Raise(new TalkStatusChangedEvent(1, 11, 1, false));
-        var current = await talking.Task.WaitAsync(Timeout);
+        var current = await talking.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         Assert.True(current.Clients.Single(member => member.Id == 11).Talking);
 
         supervisor.Cancel();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await supervisor.DisposeAsync();
     }
 
@@ -308,13 +308,13 @@ public sealed class TeamSpeakConnectionSupervisorTests
         };
 
         var run = supervisor.RunAsync(CancellationToken.None);
-        await live.Task.WaitAsync(Timeout);
+        await live.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Assert.Equal(["issued-key"], keys);
         Assert.True(log.Contains("apiKey received"));
 
         supervisor.Cancel();
-        await run.WaitAsync(Timeout);
+        await run.WaitAsync(Timeout, TestContext.Current.CancellationToken);
         await supervisor.DisposeAsync();
     }
 

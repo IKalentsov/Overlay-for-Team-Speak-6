@@ -75,8 +75,15 @@ public static class ChannelReducer
             return snapshot;
         }
 
+        var client = snapshot.Clients[index];
+        var talking = Talking(evt.Talking, client.InputMuted);
+        if (client.Talking == talking)
+        {
+            return snapshot;
+        }
+
         var clients = snapshot.Clients.ToList();
-        clients[index] = clients[index] with { Talking = Talking(evt.Talking, clients[index].InputMuted) };
+        clients[index] = client with { Talking = talking };
         return snapshot with { Clients = clients };
     }
 
