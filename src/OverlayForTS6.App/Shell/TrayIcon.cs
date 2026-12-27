@@ -70,11 +70,16 @@ public sealed class TrayIcon : IDisposable
         ShowMessage("Доступно обновление", $"Версия {tag}. Выберите «Обновить» или «Позже» в меню трея.");
     }
 
-    private void Respond(bool consent)
+    public void ClearUpdate()
     {
         _update.Visible = _later.Visible = false;
-        _respond?.Invoke(consent);
         _respond = null;
+    }
+
+    private void Respond(bool consent)
+    {
+        _respond?.Invoke(consent);
+        ClearUpdate();
     }
 
     public void SetStatus(string status, bool live)

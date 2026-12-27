@@ -74,6 +74,37 @@ public sealed class ReleaseCheckTests
         }
     }
 
+    [Fact]
+    public async Task LaterSurvivesRestartAndRepeatsOnlyAfterOneDay()
+    {
+        var handler = new Handler(200, """
+            [{"tag_name":"v0.1.1-beta.2","draft":false,"prerelease":true}]
+            """);
+        using var http = new HttpClient(handler);
+        var now = DateTimeOffset.UtcNow;
+        var path = Path.GetTempFileName();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var first = await new ReleaseCheck(path, "0.1.1-beta.1").RunAsync(http, now, token);
+            Assert.Equal("v0.1.1-beta.2", first.Tag);
+            first.Respond(false, _ => Assert.Fail("Browser opened without consent"));
+
+            var restarted = new ReleaseCheck(path, "0.1.1-beta.1");
+            var early = await restarted.RunAsync(http, now.AddHours(23), token);
+            Assert.Null(early.Tag);
+            Assert.Equal(now.AddDays(1), early.NextCheck);
+            Assert.Equal(1, handler.Count);
+            var repeat = await restarted.RunAsync(http, early.NextCheck, token);
+            Assert.Equal(first.Tag, repeat.Tag);
+            Assert.Equal(2, handler.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private sealed class Handler(int status, string body) : HttpMessageHandler
     {
         public int Count { get; private set; }

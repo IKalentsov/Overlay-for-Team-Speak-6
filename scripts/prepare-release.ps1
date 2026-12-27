@@ -1,10 +1,13 @@
 param(
-    [Parameter(Mandatory)][string]$Tag
+    [string]$Tag = $env:GITHUB_REF_NAME
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = ([xml](Get-Content "$root/Directory.Build.props" -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and !$PSBoundParameters.ContainsKey('Tag')) {
+    $Tag = "v$version"
+}
 if ($Tag -cne "v$version" -or $Tag -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.(0|[1-9]\d*))?$') {
     throw "Expected project release tag v$version, got $Tag"
 }

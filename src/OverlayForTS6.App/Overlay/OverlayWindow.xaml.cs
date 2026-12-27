@@ -297,6 +297,8 @@ public partial class OverlayWindow : Window
         }
 
         _moveMode = false;
+        // После отмены перетаскивания восстановим позицию из конфига при обновлении строк.
+        _theme = null;
         _moveTimer?.Stop();
         _moveTimer = null;
         Cursor = Cursors.Arrow;

@@ -21,12 +21,7 @@ jobs:
       - run: dotnet build
       - run: pwsh scripts/publish.ps1
       - name: Validate version and prepare assets
-        run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            $tag = 'v' + ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-          }
-          ./scripts/prepare-release.ps1 -Tag $tag
+        run: ./scripts/prepare-release.ps1
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:

@@ -133,11 +133,17 @@ public partial class App : Application
                     result = await check.RunAsync(http, DateTimeOffset.UtcNow, token);
                 }
 
-                if (result.Tag is { } tag)
+                await Dispatcher.InvokeAsync(() =>
                 {
-                    await Dispatcher.InvokeAsync(() => _tray?.OfferUpdate(tag, consent => result.Respond(consent, Open)),
-                        DispatcherPriority.Background, token);
-                }
+                    if (result.Tag is { } tag)
+                    {
+                        _tray?.OfferUpdate(tag, consent => result.Respond(consent, Open));
+                    }
+                    else
+                    {
+                        _tray?.ClearUpdate();
+                    }
+                }, DispatcherPriority.Background, token);
 
                 var delay = result.NextCheck - DateTimeOffset.UtcNow;
                 await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, 86400)), token);
@@ -422,6 +428,13 @@ public partial class App : Application
     private static (string Nickname, bool InputMuted, bool Talking) State(RowViewModel row) =>
         (row.Nickname, row.InputMuted, row.Talking);
 
+    private void ClearLoggedRows()
+    {
+        _loggedClientId = 0;
+        _loggedClientIds.Clear();
+        _loggedRows.Clear();
+    }
+
     private void PersistApiKey(string apiKey)
     {
         if (_config.TeamSpeak.ApiKey == apiKey)
@@ -470,8 +483,7 @@ public partial class App : Application
         else
         {
             _log?.Info("logging disabled");
-            _loggedClientIds.Clear();
-            _loggedRows.Clear();
+            ClearLoggedRows();
             _log?.SetMinLevel(LogLevel.Off);
             _tray?.SetLoggingEnabled(false);
         }
@@ -705,6 +717,11 @@ public partial class App : Application
 
             var level = ParseLogLevel(_config.LogLevel);
             _loggingEnabled = level != LogLevel.Off;
+            if (!_loggingEnabled)
+            {
+                ClearLoggedRows();
+            }
+
             _log!.SetMinLevel(level);
             _tray?.SetLoggingEnabled(_loggingEnabled);
 
@@ -767,8 +784,16 @@ public partial class App : Application
 
         if (_updateTask is not null)
         {
-            await _updateTask;
+            try
+            {
+                await _updateTask.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"update check stopped: {ex.Message}");
+            }
         }
+
         _updates.Dispose();
 
         CloseOverlayWindow();
