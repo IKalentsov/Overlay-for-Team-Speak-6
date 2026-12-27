@@ -1,8 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
-using System.Windows;
-using System.Windows.Threading;
+using static OverlayForTS6.App.Shell.Native;
 using OverlayForTS6.App.Overlay;
 using OverlayForTS6.App.Shell;
 using OverlayForTS6.Core.Config;
@@ -14,9 +13,9 @@ using OverlayForTS6.Core.Updates;
 namespace OverlayForTS6.App;
 
 /// <summary>Точка входа и composition root: конфиг, лог, трей, окно, супервизор TS (ARCHITECTURE §4, §5).</summary>
-public partial class App : Application
+internal sealed class App(MessageLoop loop)
 {
-    /// <summary>Столько окно живёт без канала/TS, потом закрывается и отдаёт WPF-память (§17).</summary>
+    /// <summary>Столько окно живёт без канала/TS, потом закрывается и отдаёт память буфера (§17).</summary>
     private static readonly TimeSpan IdleCloseDelay = TimeSpan.FromMinutes(10);
 
     private const long LogMaxBytes = 1_048_576;
@@ -27,13 +26,11 @@ public partial class App : Application
     private OverlayWindow? _window;
     private TeamSpeakConnectionSupervisor? _supervisor;
     private Task? _supervisorTask;
-    private SingleInstance? _singleInstance;
     private Hotkeys? _hotkeys;
-    private DispatcherTimer? _idleTimer;
+    private bool _idleTimer;
     private readonly CancellationTokenSource _updates = new();
     private Task? _updateTask;
 
-    private readonly Dictionary<int, RowViewModel> _rowsById = [];
     private readonly List<int> _loggedClientIds = [];
     private readonly Dictionary<int, (string Nickname, bool InputMuted, bool Talking)> _loggedRows = [];
 
@@ -47,21 +44,50 @@ public partial class App : Application
     private int _connectionVersion;
     private int _loggedClientId;
 
-    protected override void OnStartup(StartupEventArgs e)
+    [STAThread]
+    public static void Main()
     {
-        base.OnStartup(e);
-
-        _singleInstance = new SingleInstance();
-        if (!_singleInstance.IsFirst)
+        using var instance = new SingleInstance();
+        if (!instance.IsFirst)
         {
-            // Второй запуск: будим первый экземпляр и выходим, не создавая трей и окно (§10).
-            _singleInstance.Signal();
-            _singleInstance.Dispose();
-            _singleInstance = null;
-            Shutdown(0);
+            instance.Signal();
             return;
         }
 
+        using var ui = new MessageLoop();
+        var app = new App(ui);
+        app.Start(instance);
+        ui.Run();
+    }
+
+    private bool ProcessMessage(nint hwnd, int msg, nint w, nint l)
+    {
+        if (hwnd != loop.Handle) return _window?.Process(hwnd, msg, w, l) == true;
+        switch (msg)
+        {
+            case Close:
+                _ = ShutdownAsync();
+                return true;
+            case 0x312: // WM_HOTKEY
+                if (!_shuttingDown) _hotkeys?.Invoke((int)w);
+                return true;
+            case WmTimer when w == 1:
+                if (_idleTimer && !_snapshot.InChannel)
+                {
+                    _log?.Info("idle: no channel for 600s, closing overlay window");
+                    CloseOverlayWindow();
+                    UpdateIdleTimer();
+                }
+                return true;
+            default:
+                return !_shuttingDown && _tray?.Process(msg, l) == true;
+        }
+    }
+
+    private void Start(SingleInstance instance)
+    {
+        loop.Message += ProcessMessage;
+        loop.Failed += ex => _log?.Error($"window message failed: {ex}");
         _configPath = Path.Combine(AppContext.BaseDirectory, "overlay.json");
         _logPath = Path.Combine(AppContext.BaseDirectory, "overlay.log");
 
@@ -81,7 +107,7 @@ public partial class App : Application
 
         _log.Info($"started, config={_configPath} ({loaded.Status})");
 
-        _tray = new TrayIcon(_log);
+        _tray = new TrayIcon(loop.Handle, _log);
         _tray.SetLoggingEnabled(_loggingEnabled);
         _tray.CheckConnectionClicked += (_, _) => _ = StartConnectionAsync();
         _tray.MoveOverlayClicked += (_, _) => BeginMoveOverlay();
@@ -95,23 +121,10 @@ public partial class App : Application
         _watcher.Reloaded += OnConfigReloaded;
         _watcher.Start();
 
-        _hotkeys = new Hotkeys(_log);
+        _hotkeys = new Hotkeys(_log, loop.Handle);
         ApplyHotkeys(showFailures: true);
 
-        _singleInstance.Listen(() =>
-        {
-            try
-            {
-                Dispatcher.BeginInvoke(OnSecondInstance);
-            }
-            catch (InvalidOperationException)
-            {
-                // диспетчер уже остановлен — приложение выходит
-            }
-        });
-
-        _idleTimer = new DispatcherTimer { Interval = IdleCloseDelay };
-        _idleTimer.Tick += OnIdleTimerTick;
+        instance.Listen(() => loop.BeginInvoke(OnSecondInstance));
 
         _ = StartConnectionAsync();
         _updateTask = Task.Run(() => MonitorReleasesAsync(_updates.Token));
@@ -133,7 +146,7 @@ public partial class App : Application
                     result = await check.RunAsync(http, DateTimeOffset.UtcNow, token);
                 }
 
-                await Dispatcher.InvokeAsync(() =>
+                loop.BeginInvoke(() =>
                 {
                     if (result.Tag is { } tag)
                     {
@@ -143,7 +156,7 @@ public partial class App : Application
                     {
                         _tray?.ClearUpdate();
                     }
-                }, DispatcherPriority.Background, token);
+                });
 
                 var delay = result.NextCheck - DateTimeOffset.UtcNow;
                 await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, 86400)), token);
@@ -232,25 +245,21 @@ public partial class App : Application
 
     private void OnStatusChanged(object? sender, ConnectionStatus status)
     {
-        Dispatcher.BeginInvoke(() =>
+        loop.BeginInvoke(() =>
         {
-            if (_shuttingDown)
-            {
-                return;
-            }
-
+            if (_shuttingDown || sender != _supervisor) return;
             _tray?.SetStatus(status.Message, status.Live);
         });
     }
 
     private void OnSnapshotChanged(object? sender, ChannelSnapshot snapshot)
     {
-        Dispatcher.BeginInvoke(() => ApplySnapshot(snapshot));
+        loop.BeginInvoke(() => { if (sender == _supervisor) ApplySnapshot(snapshot); });
     }
 
     private void OnApiKeyChanged(object? sender, string apiKey)
     {
-        Dispatcher.BeginInvoke(() => PersistApiKey(apiKey));
+        loop.BeginInvoke(() => { if (sender == _supervisor) PersistApiKey(apiKey); });
     }
 
     private void ApplySnapshot(ChannelSnapshot snapshot)
@@ -267,53 +276,19 @@ public partial class App : Application
 
     /// <summary>
     /// Окно нужно только при канале. Нет канала/TS — заводим таймер: через IdleCloseDelay окно
-    /// закрывается и WPF-память отдаётся; вход в канал таймер останавливает (§17).
+    /// закрывается и память буфера отдаётся; вход в канал таймер останавливает (§17).
     /// </summary>
     private void UpdateIdleTimer()
     {
-        if (_idleTimer is null)
+        bool start = !_shuttingDown && _window != null && !_snapshot.InChannel;
+        if (_idleTimer == start) return;
+        if (start)
+            _idleTimer = SetTimer(loop.Handle, 1, (uint)IdleCloseDelay.TotalMilliseconds, 0) != 0;
+        else
         {
-            return;
+            KillTimer(loop.Handle, 1);
+            _idleTimer = false;
         }
-
-        if (_window is null || _snapshot.InChannel)
-        {
-            if (_idleTimer.IsEnabled)
-            {
-                _idleTimer.Stop();
-            }
-
-            return;
-        }
-
-        if (!_idleTimer.IsEnabled)
-        {
-            _idleTimer.Start();
-        }
-    }
-
-    private void OnIdleTimerTick(object? sender, EventArgs e)
-    {
-        if (_shuttingDown)
-        {
-            return;
-        }
-
-        if (_window is null)
-        {
-            _idleTimer?.Stop();
-            return;
-        }
-
-        if (_window.IsDragging)
-        {
-            // не закрываем окно из-под мыши; следующий тик проверит снова
-            return;
-        }
-
-        _log?.Info($"idle: no channel for {IdleCloseDelay.TotalSeconds:0}s, closing overlay window");
-        CloseOverlayWindow();
-        _idleTimer?.Stop();
     }
 
     /// <summary>Перерегистрирует хоткеи из конфига; занятые комбинации — лог и подсказка в трее (§10).</summary>
@@ -368,7 +343,7 @@ public partial class App : Application
     /// Лог модели: смена канала или состава канала — весь список; иначе только изменившиеся
     /// строки, чтобы речь не переписывала список на каждое событие.
     /// </summary>
-    private void LogRows(ChannelSnapshot snapshot, IReadOnlyList<RowViewModel> rows)
+    private void LogRows(ChannelSnapshot snapshot, IReadOnlyList<ChannelClient> rows)
     {
         if (!_loggingEnabled || _log is null)
         {
@@ -425,7 +400,7 @@ public partial class App : Application
         }
     }
 
-    private static (string Nickname, bool InputMuted, bool Talking) State(RowViewModel row) =>
+    private static (string Nickname, bool InputMuted, bool Talking) State(ChannelClient row) =>
         (row.Nickname, row.InputMuted, row.Talking);
 
     private void ClearLoggedRows()
@@ -529,101 +504,32 @@ public partial class App : Application
             return;
         }
 
-        var window = EnsureWindow();
-        window.ApplyTheme(_config.Overlay);
-        window.SetRows(rows);
-
-        if (_userHidden)
-        {
-            window.HideOverlay();
-        }
-        else
-        {
-            window.ShowOverlay();
-        }
-    }
-
-    /// <summary>Строки канала: ShowSelf → правило §6 → RowViewModel; строки переиспользуются по Id.</summary>
-    private List<RowViewModel> BuildRows()
-    {
-        if (!_snapshot.InChannel)
-        {
-            _rowsById.Clear();
-            return [];
-        }
-
-        var options = _config.Overlay;
-        var clients = _snapshot.CurrentChannelClients;
-        if (!options.ShowSelf)
-        {
-            clients = clients.Where(client => client.Id != _snapshot.SelfClientId).ToList();
-        }
-        var selected = RowSelector.Select(clients, options.MaxRows);
-
-        var rows = new List<RowViewModel>(selected.Count);
-        foreach (var client in selected)
-        {
-            if (_rowsById.TryGetValue(client.Id, out var row))
-            {
-                row.Update(client, options);
-            }
-            else
-            {
-                row = new RowViewModel(client, options);
-                _rowsById[client.Id] = row;
-            }
-
-            rows.Add(row);
-        }
-
-        if (_rowsById.Count > rows.Count)
-        {
-            var visible = rows.Select(row => row.Id).ToHashSet();
-            foreach (var id in _rowsById.Keys.Where(id => !visible.Contains(id)).ToList())
-            {
-                _rowsById.Remove(id);
-            }
-        }
-
-        return rows;
-    }
-
-    private OverlayWindow EnsureWindow()
-    {
         if (_window is null)
         {
-            _window = new OverlayWindow();
-            _window.Moved += OnOverlayMoved;
-            _window.Closed += OnOverlayClosed;
+            _window = new OverlayWindow(_config.Overlay, OnOverlayMoved);
             _log!.Info("overlay window created");
         }
 
-        return _window;
+        if (_userHidden) _window.HideOverlay();
+        else _window.Show(rows, _config.Overlay);
     }
 
-    /// <summary>Окно закрыли (idle или выход): забываем его; в следующий раз создадим заново.</summary>
-    private void OnOverlayClosed(object? sender, EventArgs e)
+    private IReadOnlyList<ChannelClient> BuildRows()
     {
-        if (ReferenceEquals(sender, _window))
-        {
-            _window = null;
-            _rowsById.Clear();
-            _log?.Info("overlay window closed");
-        }
+        var clients = _snapshot.CurrentChannelClients;
+        if (!_config.Overlay.ShowSelf)
+            clients = clients.Where(client => client.Id != _snapshot.SelfClientId).ToList();
+        return RowSelector.Select(clients, _config.Overlay.MaxRows);
     }
 
     private void CloseOverlayWindow()
     {
-        if (_window is null)
-        {
-            return;
-        }
-
-        // Closed синхронно обнулит _window и очистит строки (OnOverlayClosed)
-        _window.Close();
+        if (_window is null) return;
+        _window.Dispose();
+        _window = null;
+        _log?.Info("overlay window closed");
     }
 
-    /// <summary>Режим перемещения: окно на 10 секунд перестаёт быть click-through (ARCHITECTURE §7).</summary>
     private void BeginMoveOverlay()
     {
         if (_shuttingDown)
@@ -649,7 +555,7 @@ public partial class App : Application
         }
     }
 
-    private void OnOverlayMoved(object? sender, Point position)
+    private void OnOverlayMoved(Pair position)
     {
         if (_shuttingDown)
         {
@@ -693,7 +599,7 @@ public partial class App : Application
 
     private void OnConfigReloaded(object? sender, ConfigReloadResult result)
     {
-        Dispatcher.BeginInvoke(() =>
+        loop.BeginInvoke(() =>
         {
             if (_shuttingDown)
             {
@@ -774,8 +680,7 @@ public partial class App : Application
         _log?.Info("shutting down");
         _updates.Cancel();
 
-        _idleTimer?.Stop();
-        _idleTimer = null;
+        UpdateIdleTimer();
 
         _watcher?.Dispose();
         _watcher = null;
@@ -804,13 +709,12 @@ public partial class App : Application
         _hotkeys?.Dispose();
         _hotkeys = null;
 
-        _singleInstance?.Dispose();
-        _singleInstance = null;
+        loop.Message -= ProcessMessage;
 
         _log?.Info("stopped");
         _log?.Dispose();
         _log = null;
 
-        Shutdown();
+        PostQuitMessage(0);
     }
 }

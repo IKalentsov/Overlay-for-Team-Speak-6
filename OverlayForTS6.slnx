@@ -4,9 +4,11 @@
     <Project Path="src/OverlayForTS6.Core/OverlayForTS6.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/OverlayForTS6.App.Tests/OverlayForTS6.App.Tests.csproj" />
     <Project Path="tests/OverlayForTS6.Core.Tests/OverlayForTS6.Core.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/OverlayBench/OverlayBench.csproj" />
     <Project Path="tools/OverlayForTS6.FakeServer/OverlayForTS6.FakeServer.csproj" />
   </Folder>
 </Solution>

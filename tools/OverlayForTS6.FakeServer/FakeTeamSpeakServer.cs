@@ -75,6 +75,14 @@ public sealed class FakeTeamSpeakServer : IAsyncDisposable
     /// <summary>Ждёт завершения заданного числа циклов входа/выхода (для стресс-прогона).</summary>
     public Task WaitForCyclesAsync(CancellationToken ct = default) => _cyclesDone.Task.WaitAsync(ct);
 
+    public void DisconnectClients()
+    {
+        foreach (var socket in _sockets.Keys)
+        {
+            socket.Abort();
+        }
+    }
+
     public Task SendRawAsync(string json) => BroadcastAsync(json);
 
     public Task SendTalkAsync(int clientId, int status) => BroadcastAsync(FakeTs6Frames.Talk(clientId, status));

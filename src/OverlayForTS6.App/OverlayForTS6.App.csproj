@@ -5,24 +5,14 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
-    <!-- NotifyIcon из WinForms: единственная «лишняя» ссылка, NuGet не нужен (ARCHITECTURE §10) -->
-    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- WFO0003: анализатор WinForms советует задавать DPI через ApplicationHighDpiMode, но у нас
-         WPF-окно, и PerMonitorV2 должен приходить из манифеста (ARCHITECTURE §7) -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AssemblyName>OverlayForTS6</AssemblyName>
     <RootNamespace>OverlayForTS6.App</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- UseWindowsForms тянет глобальные using WinForms/Drawing; WPF-файлы от них только ломаются -->
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <InternalsVisibleTo Include="OverlayForTS6.App.Tests" />
     <ProjectReference Include="..\OverlayForTS6.Core\OverlayForTS6.Core.csproj" />
   </ItemGroup>
 
