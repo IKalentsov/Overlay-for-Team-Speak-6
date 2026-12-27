@@ -152,6 +152,19 @@
 Файл лежит рядом с exe; при размере больше 1 МБ уходит в `overlay.log.old`.
 Полезно приложить лог к описанию проблемы.
 
+## Обновления
+
+При запуске и затем раз в сутки оверлей в фоне проверяет [GitHub Releases](https://github.com/IKalentsov/Overlay-for-Team-Speak-6/releases).
+Бета видит новые беты и стабильные релизы, стабильная сборка — только стабильные.
+Время следующей попытки хранится в `%LOCALAPPDATA%\OverlayForTS6\next-check`.
+Перезапуск, отсутствие сети и исчерпание лимита API не вызывают дополнительных запросов.
+
+В меню трея **Обновить** открывает страницу релиза в браузере. **Позже** скрывает
+предложение до следующей успешной проверки. Если уведомление пропустить, пункты останутся в меню.
+Установка ручная. Скачайте exe и `SHA256SUMS.txt`, сравните результат
+`Get-FileHash .\OverlayForTS6.exe -Algorithm SHA256` с первой строкой.
+Закройте приложение через «Выход» в трее и замените только exe. Сохраните свой `overlay.json` рядом с ним.
+
 ## Ограничения v1
 
 - нет управления TeamSpeak из оверлея (мьют себя/других);
@@ -170,7 +183,7 @@ dotnet test                 # без --nologo: в MTP-режиме аргуме�
 pwsh scripts/publish.ps1    # тесты + релизный exe
 ```
 
-`scripts/publish.ps1` собирает один self-contained exe (win-x64, ReadyToRun, без trimming):
+`scripts/publish.ps1` собирает один self-contained exe (win-x64, без ReadyToRun и trimming):
 
 ```
 src/OverlayForTS6.App/bin/Release/net10.0-windows/win-x64/publish/OverlayForTS6.exe
@@ -181,10 +194,12 @@ src/OverlayForTS6.App/bin/Release/net10.0-windows/win-x64/publish/OverlayForTS6.
 
 ## Релиз (для мейнтейнера)
 
-1. Версия задаётся в одном месте — `Directory.Build.props` (`<Version>`). Она же уходит
-   в `auth.version` при подключении к TeamSpeak.
-2. `pwsh scripts/publish.ps1` — тесты и сборка exe.
-3. Тег `vX.Y.Z` (текущая версия — `v0.1.0`) и GitHub Release: приложить `OverlayForTS6.exe`
-   и `overlay.json.example`.
+1. Версия задаётся в `Directory.Build.props`. Для «Беты 0.01» тег `v0.1.1-beta.1`.
+   Порядок версий — `0.1.0 < 0.1.1-beta.1 < 0.1.1-beta.2 < 0.1.1-beta.10 < 0.1.1`.
+2. Запустите `pwsh scripts/publish.ps1` и `pwsh scripts/prepare-release.ps1 -Tag v0.1.1-beta.1`
+   с тегом выбранной версии. В `bin/release-assets` появятся exe, пример конфига и SHA-256.
+3. Отправьте тег согласованного коммита в GitHub. [Workflow](.github/workflows/release.yml)
+   собирает и тестирует проект, сверяет тег с версией проекта и exe, публикует эти три файла
+   и сверяет скачанные копии. Теги `vX.Y.Z-beta.N` создают предварительный релиз, `vX.Y.Z` — стабильный.
 4. Проверка на чистой машине: exe запускается без установленного .NET, создаёт `overlay.json`,
    оверлей появляется в канале.

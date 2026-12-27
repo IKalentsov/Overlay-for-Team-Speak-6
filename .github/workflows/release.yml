@@ -1,0 +1,71 @@
+name: Windows build and release
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build
+      - run: pwsh scripts/publish.ps1
+      - name: Validate version and prepare assets
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $tag = 'v' + ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+          }
+          ./scripts/prepare-release.ps1 -Tag $tag
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: release
+          path: |
+            bin/release-assets/OverlayForTS6.exe
+            bin/release-assets/overlay.json.example
+            bin/release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Publish verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $title = if ($tag -eq 'v0.1.1-beta.1') { 'Бета 0.01' } else { $tag }
+          $flags = @()
+          if ($tag.Contains('-beta.')) { $flags += '--prerelease' }
+          $notes = @'
+          Windows 11 x64. Сверьте SHA256SUMS.txt через Get-FileHash. Сохраните OverlayForTS6.exe в папке с правом записи. .NET уже включён.
+          В TeamSpeak 6 включите Remote Apps, запустите оверлей и разрешите доступ. Войдите в канал.
+          При обновлении закройте оверлей через трей и замените только exe. Оставьте свой overlay.json. Пример конфигурации необязателен.
+          '@
+          gh release create $tag OverlayForTS6.exe overlay.json.example SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title $title --notes $notes @flags
+          if ($LASTEXITCODE) { throw 'Release failed' }
+      - name: Check public downloads
+        run: |
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME"
+          foreach ($file in 'OverlayForTS6.exe','overlay.json.example','SHA256SUMS.txt') {
+            Invoke-WebRequest "$url/$file" -OutFile "download-$file" -MaximumRetryCount 3 -RetryIntervalSec 5
+            if ((Get-FileHash $file).Hash -ne (Get-FileHash "download-$file").Hash) { throw "Mismatch for $file" }
+          }
