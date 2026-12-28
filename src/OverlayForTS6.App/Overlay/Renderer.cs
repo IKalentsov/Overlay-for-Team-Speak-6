@@ -61,7 +61,7 @@ internal sealed unsafe class Renderer : IDisposable
         for (int i = 0; i < pixels.Length; i++) _mask[i] = (byte)pixels[i];
         for (int i = 0; i < rows.Length; i++)
             if (rows[i].Client.InputMuted)
-                Microphone(i * (m.Height + m.Gap), widths[i] - m.Padding - m.Font, rows[i].Client.MutedSpeech);
+                Microphone(i * (m.Height + m.Gap), widths[i] - m.Padding - m.Font, rows[i].ShowWarning);
     }
 
     private void Replace(ref nint current, ref nint original, nint next)

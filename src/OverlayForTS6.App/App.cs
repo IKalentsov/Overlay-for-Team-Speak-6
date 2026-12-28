@@ -558,7 +558,7 @@ internal sealed class App(MessageLoop loop)
         }
 
         if (_userHidden) _window.HideOverlay();
-        else _window.Show(rows, _config.Overlay);
+        else _window.Show(rows, _config.Overlay, _snapshot.SelfClientId);
     }
 
     private IReadOnlyList<ChannelClient> BuildRows()
