@@ -29,7 +29,16 @@ internal sealed class App(MessageLoop loop)
     private Hotkeys? _hotkeys;
     private bool _idleTimer;
     private readonly CancellationTokenSource _updates = new();
+    private readonly HttpClient _github = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 4_194_304
+    };
+    private static readonly string Version = typeof(App).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+    private readonly ReleaseCheck _check = new(Version);
     private Task? _updateTask;
+    private bool _manual, _installing;
+    private UpdateInstall? _install;
 
     private readonly List<int> _loggedClientIds = [];
     private readonly Dictionary<int, (string Nickname, bool InputMuted, bool Talking)> _loggedRows = [];
@@ -57,7 +66,13 @@ internal sealed class App(MessageLoop loop)
         using var ui = new MessageLoop();
         var app = new App(ui);
         app.Start(instance);
+        ui.BeginInvoke(UpdateInstall.ConfirmStartup);
         ui.Run();
+        if (app._install is { } install)
+        {
+            instance.Dispose();
+            install.Apply();
+        }
     }
 
     private bool ProcessMessage(nint hwnd, int msg, nint w, nint l)
@@ -109,6 +124,7 @@ internal sealed class App(MessageLoop loop)
 
         _tray = new TrayIcon(loop.Handle, _log);
         _tray.SetLoggingEnabled(_loggingEnabled);
+        _tray.CheckUpdatesClicked += (_, _) => CheckUpdates(manual: true);
         _tray.CheckConnectionClicked += (_, _) => _ = StartConnectionAsync();
         _tray.MoveOverlayClicked += (_, _) => BeginMoveOverlay();
         _tray.ToggleVisibleClicked += (_, _) => ToggleVisibility();
@@ -127,44 +143,67 @@ internal sealed class App(MessageLoop loop)
         instance.Listen(() => loop.BeginInvoke(OnSecondInstance));
 
         _ = StartConnectionAsync();
-        _updateTask = Task.Run(() => MonitorReleasesAsync(_updates.Token));
+        CheckUpdates(manual: false);
     }
 
-    private async Task MonitorReleasesAsync(CancellationToken token)
+    private void CheckUpdates(bool manual)
     {
-        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        var statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OverlayForTS6", "next-check");
-        var check = new ReleaseCheck(statePath, version);
+        if (_installing || _shuttingDown) return;
+        _manual |= manual;
+        if (_updateTask is { IsCompleted: false }) return;
+        _tray?.ClearUpdate();
+        _updateTask = ShowResultAsync(manual
+            ? _check.ManualAsync(_github, _updates.Token)
+            : _check.StartAsync(_github, _updates.Token));
+    }
+
+    private async Task ShowResultAsync(Task<ReleaseResult> request)
+    {
+        var result = await request;
+        if (_shuttingDown) return;
+        if (result.Tag is { } tag)
+        {
+            _tray?.OfferUpdate(tag, consent => result.Respond(consent, BeginInstall));
+        }
+        else if (_manual)
+        {
+            _tray?.ShowMessage("Обновления", result.Failed
+                ? "Не удалось проверить обновления. Повторите проверку из трея."
+                : "Установлена последняя версия");
+        }
+        _manual = false;
+    }
+
+    private void BeginInstall(ReleaseResult result)
+    {
+        if (_installing || _shuttingDown) return;
+        _installing = true;
+        _tray?.ShowMessage("Обновления", $"Загружаем {result.Tag}…");
+        _updateTask = PrepareAsync(result, _updates.Token);
+    }
+
+    private async Task PrepareAsync(ReleaseResult result, CancellationToken token)
+    {
         try
         {
-            while (!token.IsCancellationRequested)
+            if (Environment.ProcessPath is not { } exe ||
+                !Path.GetFileName(exe).Equals("OverlayForTS6.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Для установки запустите OverlayForTS6.exe из релиза.");
+            var install = new UpdateInstall(exe, result);
+            await Task.Run(() => install.DownloadAsync(_github, Version, token), token);
+            if (_shuttingDown)
             {
-                ReleaseResult result;
-                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 4_194_304 })
-                {
-                    result = await check.RunAsync(http, DateTimeOffset.UtcNow, token);
-                }
-
-                loop.BeginInvoke(() =>
-                {
-                    if (result.Tag is { } tag)
-                    {
-                        _tray?.OfferUpdate(tag, consent => result.Respond(consent, Open));
-                    }
-                    else
-                    {
-                        _tray?.ClearUpdate();
-                    }
-                });
-
-                var delay = result.NextCheck - DateTimeOffset.UtcNow;
-                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, 86400)), token);
+                install.Discard();
+                return;
             }
+            _install = install;
+            loop.BeginInvoke(() => _ = ShutdownAsync());
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            // Приложение закрывается.
+            _installing = false;
+            if (!_shuttingDown) UpdateDialog.Show(result, ex);
         }
     }
 
@@ -699,6 +738,7 @@ internal sealed class App(MessageLoop loop)
             }
         }
 
+        _github.Dispose();
         _updates.Dispose();
 
         CloseOverlayWindow();

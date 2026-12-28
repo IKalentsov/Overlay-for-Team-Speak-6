@@ -21,6 +21,8 @@ public sealed class ConfigLoaderTests : IDisposable
         var result = ConfigLoader.Load(ConfigPath);
 
         Assert.Equal(ConfigLoadStatus.Created, result.Status);
+        Assert.Null(result.Config.Overlay.X);
+        Assert.Null(result.Config.Overlay.Y);
         Assert.True(File.Exists(ConfigPath));
         Assert.Equal(5899, result.Config.TeamSpeak.Port);
         Assert.Equal(320, result.Config.Overlay.Width);

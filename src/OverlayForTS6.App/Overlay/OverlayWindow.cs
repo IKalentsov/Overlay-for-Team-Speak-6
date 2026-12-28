@@ -9,11 +9,11 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
 {
     private const int Styles = Layered | ToolWindow | Topmost | NoActivate;
     private const int Frame = 1, MoveTimeout = 2;
-    private readonly nint _handle = Create("TS6.Overlay", Styles | Transparent, initial.X, initial.Y);
+    private readonly nint _handle = Create("TS6.Overlay", Styles | Transparent, initial.X ?? 0, initial.Y ?? 0);
     private readonly Renderer _renderer = new();
     private RowVisual[] _rows = [];
     private OverlayOptions _theme = initial;
-    private Pair _position = new(initial.X, initial.Y);
+    private Pair _position;
     private Pair _offset;
     private bool _moving, _dragging, _timer;
     public bool IsVisible { get; private set; }
@@ -21,7 +21,6 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
     public void Show(IReadOnlyList<ChannelClient> clients, OverlayOptions options)
     {
         bool layout = _theme != options;
-        if (!_moving) _position = new(options.X, options.Y);
         _theme = options;
         var now = Environment.TickCount64;
         if (!SameOrder(clients))
@@ -68,8 +67,16 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
     private void Layout()
     {
         _renderer.Layout(_rows, _theme, GetDpiForWindow(_handle));
+        if (!_moving) _position = ConfiguredPosition();
         Draw();
     }
+
+    private Pair ConfiguredPosition() =>
+        Position(_theme, _renderer.ContentSize, new(GetSystemMetrics(0), GetSystemMetrics(1)));
+
+    internal static Pair Position(OverlayOptions options, Pair content, Pair screen) =>
+        new(options.X ?? Math.Max(0, (screen.X - content.X) / 2),
+            options.Y ?? Math.Max(0, (screen.Y - content.Y) / 2));
 
     private void Draw()
     {
@@ -116,7 +123,7 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
             _theme = _theme with { X = _position.X, Y = _position.Y };
             moved(_position);
         }
-        else Move(new(_theme.X, _theme.Y));
+        else Move(ConfiguredPosition());
     }
 
     private void Move(Pair point)
@@ -175,6 +182,7 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
         _renderer.Dispose();
     }
 
+    [DllImport("user32")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32")] private static extern int GetDpiForWindow(nint hwnd);
     [DllImport("user32")] private static extern bool ShowWindow(nint hwnd, int command);
     [DllImport("user32")] private static extern int SetWindowLong(nint hwnd, int index, int value);

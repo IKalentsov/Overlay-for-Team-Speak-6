@@ -37,6 +37,7 @@ internal sealed class TrayIcon : IDisposable
             _log.Warn("tray icon unavailable");
     }
 
+    public event EventHandler? CheckUpdatesClicked;
     public event EventHandler? CheckConnectionClicked;
     public event EventHandler? MoveOverlayClicked;
     public event EventHandler? ToggleVisibleClicked;
@@ -104,6 +105,7 @@ internal sealed class TrayIcon : IDisposable
                 AppendMenu(menu, 0, 1, $"Обновить до {_tag}");
                 AppendMenu(menu, 0, 2, "Позже");
             }
+            AppendMenu(menu, 0, 10, "Проверить обновления");
             AppendMenu(menu, 0, 3, "Проверить подключение");
             AppendMenu(menu, 0, 4, "Переместить оверлей");
             AppendMenu(menu, 0, 5, "Показать/скрыть оверлей");
@@ -133,7 +135,7 @@ internal sealed class TrayIcon : IDisposable
         {
             3 => CheckConnectionClicked, 4 => MoveOverlayClicked, 5 => ToggleVisibleClicked,
             6 => OpenConfigClicked, 7 => OpenLogClicked, 8 => ToggleLoggingClicked,
-            9 => ExitClicked, _ => null
+            9 => ExitClicked, 10 => CheckUpdatesClicked, _ => null
         };
         handler?.Invoke(this, EventArgs.Empty);
     }

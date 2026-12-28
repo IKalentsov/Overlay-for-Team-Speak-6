@@ -19,6 +19,8 @@ internal sealed unsafe class Renderer : IDisposable
     private byte[] _mask = [];
     private uint[] _background = [];
 
+    public Pair ContentSize => new(_size.X, _size.Y - _metrics.Gap);
+
     public void Layout(RowVisual[] rows, OverlayOptions options, int dpi)
     {
         var m = Metrics.Scale(options, dpi);
