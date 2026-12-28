@@ -54,6 +54,8 @@ jobs:
           Windows 11 x64. Сверьте SHA256SUMS.txt через Get-FileHash. Сохраните OverlayForTS6.exe в папке с правом записи. .NET уже включён.
           В TeamSpeak 6 включите Remote Apps, запустите оверлей и разрешите доступ. Войдите в канал.
           При обновлении закройте оверлей через трей и замените только exe. Оставьте свой overlay.json. Пример конфигурации необязателен.
+
+          Чтобы значок выключенного микрофона краснел, когда вы говорите, включите в TeamSpeak 6 **«Обнаружение голосовой активности» (VAD)**.
           '@
           gh release create $tag OverlayForTS6.exe overlay.json.example SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title $title --notes $notes @flags
           if ($LASTEXITCODE) { throw 'Release failed' }
