@@ -97,74 +97,29 @@ public class OverlayTests
     }
 
     [Fact]
-    public void MuteDuringActivity_ShowsRedEvenWhenPropertiesReportSilence()
+    public void MuteDuringActivity_IconFollowsTeamSpeakWithoutHoldingRed()
     {
         var snapshot = new ChannelSnapshot(1, true, Idle.Id, [], [Idle]);
         var active = ChannelReducer.Apply(snapshot, new TalkStatusChangedEvent(1, Idle.Id, 1, false));
         var properties = new ClientProperties(Idle.Nickname, "", true, true, false, false, false, false, false, false);
         var muted = ChannelReducer.Apply(active, new ClientPropertiesUpdatedEvent(1, Idle.Id, properties));
         RowVisual[] rows = [new(active.Self!, 1)];
-        Assert.True(rows[0].Update(muted.Self!, .35, 1000, isSelf: true));
+        Assert.True(rows[0].Update(muted.Self!, .35, 1000));
 
         using var renderer = new Renderer();
         renderer.Layout(rows, new OverlayOptions(), 144);
-        Assert.Contains(renderer.Compose(rows, 1000).ToArray(),
-            pixel => (pixel & 0xff0000) != 0 && (pixel & 0xffff) == 0);
-        Assert.False(rows[0].Client.Talking);
-        Assert.False(rows[0].Client.MutedSpeech);
-        Assert.True(rows[0].Animating(1599));
-        Assert.True(rows[0].ExpireWarning(1600));
-        Assert.False(rows[0].Animating(1600));
+        static bool IsRed(uint pixel) => (pixel & 0xff0000) != 0 && (pixel & 0xffff) == 0;
+        Assert.DoesNotContain(renderer.Compose(rows, 1000).ToArray(), IsRed);
+
+        var speaking = ChannelReducer.Apply(muted, new TalkStatusChangedEvent(1, Idle.Id, 2, false));
+        Assert.True(rows[0].Update(speaking.Self!, .35, 1001));
         renderer.Layout(rows, new OverlayOptions(), 144);
-        Assert.DoesNotContain(renderer.Compose(rows, 1600).ToArray(),
-            pixel => (pixel & 0xff0000) != 0 && (pixel & 0xffff) == 0);
-    }
+        Assert.Contains(renderer.Compose(rows, 1001).ToArray(), IsRed);
 
-    [Fact]
-    public void MuteThenImmediateStop_KeepsWarningWithoutExtendingItOnDuplicates()
-    {
-        var row = new RowVisual(Idle with { Talking = true }, 1);
-        var muted = Idle with { InputMuted = true };
-        row.Update(muted with { MutedSpeech = true }, .35, 1000, isSelf: true);
-        row.Update(muted, .35, 1000, isSelf: true);
-        row.Update(muted, .35, 1500, isSelf: true);
-        Assert.False(row.ExpireWarning(1599));
-        Assert.True(row.ShowWarning);
-        Assert.True(row.ExpireWarning(1600));
-        Assert.False(row.ShowWarning);
-    }
-
-    [Fact]
-    public void OngoingMutedSpeech_OutlastsMinimumWarningAndStopsOnSilence()
-    {
-        var row = new RowVisual(Idle with { Talking = true }, 1);
-        var muted = Idle with { InputMuted = true };
-        row.Update(muted with { MutedSpeech = true }, .35, 1000, isSelf: true);
-        Assert.False(row.Animating(1200));
-        Assert.True(row.ShowWarning);
-        Assert.True(row.Update(muted, .35, 2000, isSelf: true));
-        Assert.False(row.ShowWarning);
-    }
-
-    [Fact]
-    public void MuteWarning_OnlyForActiveSelfAndClearedOnUnmuteOrMove()
-    {
-        var active = Idle with { Talking = true };
-        var muted = Idle with { InputMuted = true };
-        var other = new RowVisual(active, 1);
-        other.Update(muted, .35, 1000, isSelf: false);
-        Assert.False(other.ShowWarning);
-        var self = new RowVisual(Idle, .35);
-        self.Update(muted, .35, 1000, isSelf: true);
-        Assert.False(self.ShowWarning);
-        foreach (var next in new[] { Idle, muted with { ChannelId = 2 } })
-        {
-            var row = new RowVisual(active, 1);
-            row.Update(muted, .35, 1000, isSelf: true);
-            Assert.True(row.ShowWarning);
-            row.Update(next, .35, 1010, isSelf: true);
-            Assert.False(row.ShowWarning);
-        }
+        var silent = ChannelReducer.Apply(speaking, new TalkStatusChangedEvent(1, Idle.Id, 0, false));
+        Assert.True(rows[0].Update(silent.Self!, .35, 1002));
+        renderer.Layout(rows, new OverlayOptions(), 144);
+        Assert.DoesNotContain(renderer.Compose(rows, 1002).ToArray(), IsRed);
     }
 
     [Fact]
