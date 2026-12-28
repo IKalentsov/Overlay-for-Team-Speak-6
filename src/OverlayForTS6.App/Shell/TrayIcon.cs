@@ -1,173 +1,188 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
 using OverlayForTS6.Core.Logging;
+using static OverlayForTS6.App.Shell.Native;
 
 namespace OverlayForTS6.App.Shell;
 
-/// <summary>
-/// Иконка в трее и меню (ARCHITECTURE §10). Точка в меню — цветная, когда данные идут,
-/// серая, когда связи нет; причина — в тултипе (§11).
-/// </summary>
-public sealed class TrayIcon : IDisposable
+internal sealed class TrayIcon : IDisposable
 {
-    private const int MaxTextLength = 120;
-
-    private readonly NotifyIcon _icon;
-    private readonly Icon _liveIcon;
-    private readonly Icon _idleIcon;
-    private ToolStripMenuItem? _loggingItem;
-    private readonly ToolStripMenuItem _update = new("Обновить") { Visible = false };
-    private readonly ToolStripMenuItem _later = new("Позже") { Visible = false };
+    private const int Callback = 0x8002;
+    private const int Add = 0, Modify = 1, Delete = 2;
+    private readonly int _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+    private readonly nint _idle, _live;
+    private readonly ILog _log;
+    private IconData _data;
+    private bool _logging, _menuOpen;
+    private string? _tag;
     private Action<bool>? _respond;
 
-    public TrayIcon(ILog log)
+    public TrayIcon(nint owner, ILog log)
     {
-        _liveIcon = CreateDot(Color.FromArgb(0x53, 0xC1, 0x6A));
-        _idleIcon = CreateDot(Color.FromArgb(0x92, 0x92, 0x92));
-
-        _icon = new NotifyIcon
+        _log = log;
+        _idle = Dot(0x929292);
+        try { _live = Dot(0x53c16a); }
+        catch { DestroyIcon(_idle); throw; }
+        _data = new IconData
         {
-            Icon = _idleIcon,
-            Text = "Overlay for TeamSpeak 6",
-            Visible = true,
-            ContextMenuStrip = BuildMenu(),
+            Size = Marshal.SizeOf<IconData>(), Owner = owner, Id = 1, Message = Callback,
+            Icon = _idle, Tip = "Overlay for TeamSpeak 6", Flags = 1 | 2 | 4
         };
-        _icon.MouseClick += OnIconMouseClick;
-
-        log.Debug("tray icon created");
+        Install();
     }
 
-    /// <summary>Левый клик по иконке тоже открывает меню — иначе пункт «Запись логов» трудно найти.</summary>
-    private void OnIconMouseClick(object? sender, MouseEventArgs e)
+    private void Install()
     {
-        if (e.Button == MouseButtons.Left)
-        {
-            _icon.ContextMenuStrip?.Show(Cursor.Position);
-        }
+        if (!Shell_NotifyIcon(Add, ref _data) && !Shell_NotifyIcon(Modify, ref _data))
+            _log.Warn("tray icon unavailable");
     }
 
     public event EventHandler? CheckConnectionClicked;
-
     public event EventHandler? MoveOverlayClicked;
-
     public event EventHandler? ToggleVisibleClicked;
-
     public event EventHandler? OpenConfigClicked;
-
     public event EventHandler? OpenLogClicked;
-
     public event EventHandler? ToggleLoggingClicked;
-
     public event EventHandler? ExitClicked;
+
+    public bool Process(int message, nint l)
+    {
+        if (message == _taskbarCreated && message != 0)
+        {
+            Install();
+            return true;
+        }
+        if (message != Callback) return false;
+        if (!_menuOpen && (int)l is LeftUp or 0x205) ShowMenu();
+        return true;
+    }
+
+    public void SetLoggingEnabled(bool enabled) => _logging = enabled;
 
     public void OfferUpdate(string tag, Action<bool> respond)
     {
         _respond = respond;
-        _update.Text = $"Обновить до {tag}";
-        _update.Visible = _later.Visible = true;
+        _tag = tag;
         ShowMessage("Доступно обновление", $"Версия {tag}. Выберите «Обновить» или «Позже» в меню трея.");
     }
 
     public void ClearUpdate()
     {
-        _update.Visible = _later.Visible = false;
+        _tag = null;
         _respond = null;
-    }
-
-    private void Respond(bool consent)
-    {
-        _respond?.Invoke(consent);
-        ClearUpdate();
     }
 
     public void SetStatus(string status, bool live)
     {
-        _icon.Icon = live ? _liveIcon : _idleIcon;
+        _data.Icon = live ? _live : _idle;
         var text = $"Overlay for TS6 — {status}";
-        _icon.Text = text.Length <= MaxTextLength ? text : text[..MaxTextLength];
+        _data.Tip = text[..Math.Min(text.Length, 120)];
+        if (!Shell_NotifyIcon(Modify, ref _data)) Install();
     }
 
-    /// <summary>Подсказка пользователю (режим перемещения и т.п.).</summary>
     public void ShowMessage(string title, string text)
     {
-        _icon.BalloonTipTitle = title;
-        _icon.BalloonTipText = text;
-        _icon.BalloonTipIcon = ToolTipIcon.Info;
-        _icon.ShowBalloonTip(3000);
+        var balloon = _data;
+        balloon.Flags = 16; // NIF_INFO
+        balloon.Title = title;
+        balloon.Info = text;
+        balloon.InfoFlags = 1;
+        Shell_NotifyIcon(Modify, ref balloon);
     }
 
-    /// <summary>Пункт меню показывает текущее состояние записи логов и переключается по клику.</summary>
-    public void SetLoggingEnabled(bool enabled)
+    private void ShowMenu()
     {
-        if (_loggingItem is null)
-        {
-            return;
-        }
-
-        _loggingItem.Checked = enabled;
-        _loggingItem.Text = enabled ? "Запись логов: включена" : "Запись логов: выключена";
-    }
-
-    private ContextMenuStrip BuildMenu()
-    {
-        var menu = new ContextMenuStrip();
-        _update.Click += (_, _) => Respond(true);
-        _later.Click += (_, _) => Respond(false);
-        menu.Items.Add(_update);
-        menu.Items.Add(_later);
-        menu.Items.Add(Item("Проверить подключение", () => CheckConnectionClicked?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(Item("Переместить оверлей", () => MoveOverlayClicked?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(Item("Показать/скрыть оверлей", () => ToggleVisibleClicked?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Открыть конфиг", () => OpenConfigClicked?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(Item("Открыть лог", () => OpenLogClicked?.Invoke(this, EventArgs.Empty)));
-        _loggingItem = new ToolStripMenuItem(
-            "Запись логов: выключена",
-            null,
-            (_, _) => ToggleLoggingClicked?.Invoke(this, EventArgs.Empty));
-        menu.Items.Add(_loggingItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Выход", () => ExitClicked?.Invoke(this, EventArgs.Empty)));
-        return menu;
-    }
-
-    private static ToolStripMenuItem Item(string text, Action action) =>
-        new(text, null, (_, _) => action());
-
-    private static Icon CreateDot(Color color)
-    {
-        using var bitmap = new Bitmap(16, 16);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.Clear(Color.Transparent);
-            using var brush = new SolidBrush(color);
-            graphics.FillEllipse(brush, 2, 2, 12, 12);
-        }
-
-        var handle = bitmap.GetHicon();
+        var menu = CreatePopupMenu();
+        if (menu == 0) return;
+        _menuOpen = true;
+        int command;
+        var respond = _respond;
         try
         {
-            using var icon = Icon.FromHandle(handle);
-            return (Icon)icon.Clone();
+            if (_tag != null)
+            {
+                AppendMenu(menu, 0, 1, $"Обновить до {_tag}");
+                AppendMenu(menu, 0, 2, "Позже");
+            }
+            AppendMenu(menu, 0, 3, "Проверить подключение");
+            AppendMenu(menu, 0, 4, "Переместить оверлей");
+            AppendMenu(menu, 0, 5, "Показать/скрыть оверлей");
+            AppendMenu(menu, 0x800, 0, null);
+            AppendMenu(menu, 0, 6, "Открыть конфиг");
+            AppendMenu(menu, 0, 7, "Открыть лог");
+            AppendMenu(menu, _logging ? 8 : 0, 8, _logging ? "Запись логов: включена" : "Запись логов: выключена");
+            AppendMenu(menu, 0x800, 0, null);
+            AppendMenu(menu, 0, 9, "Выход");
+            GetCursorPos(out var pos);
+            SetForegroundWindow(_data.Owner);
+            command = TrackPopupMenu(menu, 0x102, pos.X, pos.Y, 0, _data.Owner, 0);
+            PostMessage(_data.Owner, 0, 0, 0);
         }
         finally
         {
-            DestroyIcon(handle);
+            DestroyMenu(menu);
+            _menuOpen = false;
         }
+        if (command is 1 or 2 && respond == _respond)
+        {
+            ClearUpdate();
+            respond?.Invoke(command == 1);
+            return;
+        }
+        EventHandler? handler = command switch
+        {
+            3 => CheckConnectionClicked, 4 => MoveOverlayClicked, 5 => ToggleVisibleClicked,
+            6 => OpenConfigClicked, 7 => OpenLogClicked, 8 => ToggleLoggingClicked,
+            9 => ExitClicked, _ => null
+        };
+        handler?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static nint Dot(uint rgb)
+    {
+        var pixels = new uint[256];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            double x = i % 16 - 7.5, y = i / 16 - 7.5;
+            uint a = (uint)(255 * Math.Clamp(6.5 - Math.Sqrt(x * x + y * y), 0, 1));
+            pixels[i] = a << 24 | (rgb & 255) * a / 255 |
+                ((rgb >> 8 & 255) * a / 255 << 8) | ((rgb >> 16) * a / 255 << 16);
+        }
+        var icon = CreateIcon(GetModuleHandle(null), 16, 16, 1, 32, new byte[32], pixels);
+        return icon != 0 ? icon : throw new Win32Exception();
     }
 
     public void Dispose()
     {
-        _icon.Visible = false;
-        _icon.ContextMenuStrip?.Dispose();
-        _icon.Dispose();
-        _liveIcon.Dispose();
-        _idleIcon.Dispose();
+        Shell_NotifyIcon(Delete, ref _data);
+        DestroyIcon(_idle);
+        DestroyIcon(_live);
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyIcon(IntPtr handle);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct IconData
+    {
+        public int Size;
+        public nint Owner;
+        public int Id, Flags, Message;
+        public nint Icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip;
+        public int State, StateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+        public int Timeout;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Title;
+        public int InfoFlags;
+        public Guid Guid;
+        public nint BalloonIcon;
+    }
+
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(int action, ref IconData data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int RegisterWindowMessage(string name);
+    [DllImport("user32", SetLastError = true)] private static extern nint CreateIcon(nint instance, int width, int height, byte planes, byte bits, byte[] mask, uint[] pixels);
+    [DllImport("user32")] private static extern bool DestroyIcon(nint icon);
+    [DllImport("user32")] private static extern nint CreatePopupMenu();
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(nint menu, int flags, nint id, string? text);
+    [DllImport("user32")] private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32")] private static extern int TrackPopupMenu(nint menu, int flags, int x, int y, int reserved, nint hwnd, nint rect);
+    [DllImport("user32")] private static extern bool DestroyMenu(nint menu);
 }

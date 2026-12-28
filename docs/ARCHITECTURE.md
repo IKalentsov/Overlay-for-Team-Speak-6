@@ -1,7 +1,7 @@
 # Архитектура: Overlay for TeamSpeak 6
 
-Статус: реализовано, версия 0.1.1-beta.1 (M0–M4). Решения ниже приняты в диалоге 2026-11-02;
-всё, что не подтверждено фактами, помечено явно.
+В этой ветке описан локальный кандидат 0.1.1-beta.2. База эксперимента — 0.1.1-beta.1
+(M0–M4). См. [план сравнения оболочек](native-win32-plan.md).
 
 Оверлей поверх игр и приложений на Windows 11: показывает текущий канал TeamSpeak 6 —
 кто в нём сидит, кто говорит, у кого выключен микрофон. Маленькое приложение в трее,
@@ -25,7 +25,7 @@
 - настройки в UI кроме перемещения окна; локализация, темы, скины;
 - автообновление (см. §15), установщик, служба, инжект в игры.
 
-**Платформа:** Windows 11 x64 (Windows 10 не проверяем), .NET 10 + WPF.
+**Платформа:** Windows 11 x64 (Windows 10 не проверяем), .NET 10 + Win32/GDI в экспериментальной ветке. Исходная оболочка WPF доступна по тегу `v0.1.1-beta.1`.
 
 ---
 
@@ -143,21 +143,24 @@ src/
                 ConfigLoader.cs      — чтение, валидация, запись
                 ConfigWatcher.cs     — горячая перезагрузка (debounce + страховочный таймер)
     Logging/    ILog.cs, FileLog.cs  — лог рядом с exe, роллинг 1 МБ
-  OverlayForTS6.App/           net10.0-windows, UseWPF — точка входа
-    App.xaml(.cs)                — composition root, связывание частей
-    Overlay/OverlayWindow.xaml(.cs) — окно оверлея, шаблон строки
-    Overlay/RowViewModel.cs      — строка: ник, mute, речь, прозрачность, высота
-    Overlay/WindowInterop.cs     — ex-стили, клик-сквозь, режим перемещения
-    Shell/TrayIcon.cs            — NotifyIcon (WinForms), меню
+  OverlayForTS6.App/           net10.0-windows
+    App.cs                       — точка входа и связывание частей
+    Overlay/OverlayWindow.cs     — окно, таймеры, перетаскивание и DPI
+    Overlay/RowVisual.cs         — состояние перехода и размеры строки
+    Overlay/Renderer.cs          — маска текста, подложки и DIB
+    Shell/MessageLoop.cs         — GetMessage, скрытое окно и SynchronizationContext
+    Shell/TrayIcon.cs            — Shell_NotifyIcon и всплывающее меню
     Shell/Hotkeys.cs             — RegisterHotKey
 tools/
+  OverlayBench/                — сравнение автономных exe на FakeServer (вне поставки)
   OverlayForTS6.FakeServer/    — фейковый Remote Apps WS-сервер для M0/M1 (не в поставке)
 tests/
+  OverlayForTS6.App.Tests/      — переходы, размеры, координаты, альфа и зависимости
   OverlayForTS6.Core.Tests/     — xUnit v3: конфиг, лог, клиент протокола, reducer, супервизор,
                                   golden-JSON в Fixtures/
 ```
 
-Направление зависимостей: `App → Core`, обратного нет. Core не знает про WPF.
+Направление зависимостей: `App → Core`, обратного нет. Core не зависит от UI.
 Диалог с TS — только через `RemoteAppsClient`; окно не знает про WebSocket и сырые события:
 `App` видит только `ChannelSnapshot` от супервизора.
 
@@ -168,15 +171,18 @@ tests/
 ```
 WS (фон) → RemoteAppsClient → TeamSpeakEvent → ConnectionSupervisor
         → ChannelStore (lock) → ChannelReducer → snapshot
-        → App (лог модели; строки по правилу §6 — M2) → Dispatcher.BeginInvoke → WPF
+        → PostMessage → App (лог модели и строки по §6) → UpdateLayeredWindow
 ```
 
 - WebSocket живёт в фоновой задаче; UI-поток не блокируется.
 - Reducer обновляет снимок под коротким `lock`; наружу отдаётся иммутабельный снимок.
 - Типизированные события не уходят в App: сырой JSON разбирается в Core, App получает готовый
   `ChannelSnapshot` и пишет модель в лог.
-- Окно обновляется по событиям через Dispatcher. Постоянного таймера отрисовки нет.
-  Повтор того же состояния речи сохраняет снимок, неизменная тема не переписывает ресурсы WPF.
+- UI-поток блокируется в GetMessage. Снимки, изменения конфига и продолжения async
+  поступают через очередь MessageLoop. При смене подключения App отбрасывает запоздалые
+  события старого супервизора.
+- Таймер кадров работает только во время перехода. Одинаковые видимые данные не вызывают
+  перерисовку. При изменении одной прозрачности используются готовые маски и фон.
 - Ошибка парсинга одного кадра не роняет цикл: лог + продолжаем.
 
 ---
@@ -211,11 +217,12 @@ WS (фон) → RemoteAppsClient → TeamSpeakEvent → ConnectionSupervisor
 
 ## 7. Окно оверлея
 
-WPF-окно: `WindowStyle=None`, `AllowsTransparency=True`, `Background=Transparent`,
-`ShowInTaskbar=False`, `Topmost=True`, `ResizeMode=NoResize`, `SizeToContent=WidthAndHeight`:
-ширина — по самой широкой плашке (не больше `width` из конфига), высота — по числу строк.
+Окно Win32 с WS_POPUP, WS_EX_LAYERED и WS_EX_TOPMOST. Ширину задаёт самая широкая
+плашка в пределах `width`, высоту определяет число строк. GDI выводит белый текст
+на чёрном фоне в 32-битный DIB. После GdiFlush яркость каждого пикселя становится
+маской для наложения текста. UpdateLayeredWindow получает BGRA с предумноженной альфой.
 
-Поверх этого — расширенные стили Win32 через `HwndSource`:
+Остальные стили окна
 
 - `WS_EX_TRANSPARENT` — клики проходят сквозь окно в игру;
 - `WS_EX_NOACTIVATE` — окно никогда не забирает фокус;
@@ -223,10 +230,10 @@ WPF-окно: `WindowStyle=None`, `AllowsTransparency=True`, `Background=Transpa
 
 Режим перемещения (пункт трея «Переместить оверлей»; хоткей `Ctrl+Alt+F10` — M3):
 
-- снимаем `WS_EX_TRANSPARENT` и `WS_EX_NOACTIVATE` на 10 секунд, окно ловит мышь и
-  двигается вручную по `MouseMove`;
-- по отпускании кнопки мыши пишем `x`/`y` в `overlay.json` и возвращаем стили;
-- если пользователь не начал перетаскивание — стили возвращаются по таймеру.
+- На 10 секунд снимаем `WS_EX_TRANSPARENT`, сохраняя `WS_EX_NOACTIVATE`.
+- Во время перетаскивания держим захват мыши. При отпускании пишем `x` и `y`
+  в `overlay.json`. Потеря захвата отменяет перенос и возвращает исходную позицию.
+- Таймер завершает ожидание без перетаскивания. Уже начатый перенос можно закончить.
 
 DPI: манифест `PerMonitorV2`, размеры — в аппаратных пикселях, шрифт масштабируется от
 `GetDpiForWindow`; на `WM_DPICHANGED` пересчитываем размеры. Мультимонитор — координаты
@@ -247,7 +254,7 @@ DPI: манифест `PerMonitorV2`, размеры — в аппаратных
 - Плашка: ник слева, иконка справа — сразу за ником; ширина плашки по длине ника плюс
   отступ `padding` (и место под иконку). Окно — по самой широкой плашке, но не шире `width`.
 - Иконка **только у выключенного микрофона** (перечёркнутый микрофон); у включённого иконки
-  нет. Иконка — векторная геометрия WPF (`Path`), без внешних ассетов; её размер равен
+  нет. Контур вычисляется на сетке 24×24 со сглаживанием. Размер равен
   `fontSize` из конфига.
 - Прозрачность: молчащий ≈ 35 %, говорящий — 100 %, переход 120 мс. Гаснут ник и иконка;
   подложка плашки остаётся на месте.
@@ -313,7 +320,8 @@ DPI: манифест `PerMonitorV2`, размеры — в аппаратных
 
 ## 10. Оболочка
 
-- **Трей:** `NotifyIcon` из WinForms (`<UseWindowsForms>true</UseWindowsForms>`, без NuGet).
+- **Трей:** `Shell_NotifyIcon` и `TrackPopupMenu`. Скрытое окно верхнего уровня получает
+  `TaskbarCreated` для восстановления значка после перезапуска Explorer.
   Меню: «Проверить подключение», «Переместить оверлей», «Показать/скрыть», «Открыть конфиг»,
   «Открыть лог», «Запись логов: включена/выключена», «Выход». Иконка: цветная — Live,
   серая — нет связи, причина в тултипе. Запись логов по умолчанию выключена; пункт меню
@@ -321,7 +329,7 @@ DPI: манифест `PerMonitorV2`, размеры — в аппаратных
 - **Один экземпляр:** `Mutex` с именем приложения; второй запуск шлёт первому сигнал
   и выходит.
 - **Хоткеи:** `RegisterHotKey` + `WM_HOTKEY`, `MOD_NOREPEAT`; если комбинация занята —
-  лог + пункт меню (не падаем).
+  предупреждение в логе и уведомление трея.
 - **Лог:** `overlay.log` рядом с exe, простой роллинг по размеру (1 МБ → `.old`).
 
 ---
@@ -381,9 +389,9 @@ dotnet publish src/OverlayForTS6.App -c Release -p:PublishProfile=win-x64
 - Профиль `src/OverlayForTS6.App/Properties/PublishProfiles/win-x64.pubxml`: self-contained,
   win-x64, `PublishSingleFile`, `EnableCompressionInSingleFile`, `IncludeNativeLibrariesForSelfExtract`,
   `PublishReadyToRun=false`, `SatelliteResourceLanguages=ru`, `PublishTrimmed=false`.
-- Один exe ~67 МиБ (WPF + self-contained, сжатый бандл); рядом `overlay.json`
+- Один exe ~36 МиБ (self-contained, сжатый бандл); рядом `overlay.json`
   создаётся при первом запуске. Pdb встроены в сборки, отдельных файлов рядом нет.
-- Trimming не включаем: WPF его не поддерживает.
+- Trimming и ReadyToRun отключены, как в бете 0.01.
 - SemVer из `Directory.Build.props` задаёт ProductVersion без git-SHA. В `auth.version`
   по-прежнему уходят три числовые части версии сборки без суффикса беты.
 - GitHub Actions по тегу `vX.Y.Z` или `vX.Y.Z-beta.N` публикует exe, `overlay.json.example` и SHA-256.
@@ -452,16 +460,15 @@ M0–M3 закрыты. M4: профиль publish, `scripts/publish.ps1`, READM
 сидишь в канале: создаётся при входе в канал, скрывается при выходе, уничтожается
 (`Close` → `Dispose`) при выходе из приложения. Пока канала нет — в памяти только трей
 и сокет. Если 10 минут ничего не происходило (нет канала или нет TS), окно закрывается
-и WPF-память отдаётся; при следующем входе в канал создаётся заново.
+и освобождает DIB, DC и шрифт. При следующем входе в канал окно создаётся заново.
 
 **Что освобождаем при выходе, по шагам:**
 
 1. Отменяем `CancellationTokenSource` цикла WebSocket, ждём завершения задачи (таймаут 2 с),
    закрываем сокет.
-2. Останавливаем таймеры (`DispatcherTimer`), отписываемся от `FileSystemWatcher` и
-   `HwndSource`-хука.
-3. `NotifyIcon.Visible = false; NotifyIcon.Dispose()` + `Icon.Dispose()` — иначе иконка
-   остаётся в трее до перезапуска Explorer.
+2. Останавливаем таймеры, снимаем подписки, закрываем окно. Возвращаем исходные
+   объекты в DC перед освобождением шрифта и растра.
+3. Удаляем значок через NIM_DELETE и освобождаем оба HICON.
 4. `UnregisterHotKey` на каждую зарегистрированную комбинацию.
 5. `Mutex.ReleaseMutex()` + `Dispose()`.
 6. Останавливаем лог, закрываем файл.
@@ -469,11 +476,11 @@ M0–M3 закрыты. M4: профиль publish, `scripts/publish.ps1`, READM
 **Правила, чтобы не течь в процессе:**
 
 - всё, что подписывается на события, отписывается в `Dispose`/`Closed` (в первую очередь
-  `OverlayWindow.Closed`, `Process.Exited` в `TeamSpeakProcessWatcher`, таймеры);
+  `Process.Exited` в `TeamSpeakProcessWatcher`, таймеры);
 - `RemoteAppsClient` — `IAsyncDisposable`, цикл приёма кадров завершается по токену;
 - никаких статических коллекций и кэшей между сессиями;
-- `ObservableCollection` строк обновляем in-place, а не пересоздаём на каждое событие;
-- строки-модели иммутабельны и переиспользуются, чтобы не плодить мусор на каждое слово.
+- App переиспользует RowVisual по Id, шрифт при неизменных параметрах и DIB
+  при неизменном размере.
 
 **Проверяем (DoD):**
 

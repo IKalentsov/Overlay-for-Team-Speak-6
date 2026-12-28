@@ -1,19 +1,16 @@
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
 using OverlayForTS6.Core.Logging;
 
 namespace OverlayForTS6.App.Shell;
 
 /// <summary>
-/// Глобальные хоткеи (ARCHITECTURE §10): постоянное message-only окно принимает WM_HOTKEY,
+/// Глобальные хоткеи (ARCHITECTURE §10): скрытое окно трея принимает WM_HOTKEY,
 /// поэтому комбинации работают и когда окна оверлея нет. Разбор записи из overlay.json —
 /// здесь, в приложении; Core только валидирует строку
 /// (<see cref="OverlayForTS6.Core.Config.HotkeyFormat"/>).
 /// </summary>
 internal sealed class Hotkeys : IDisposable
 {
-    private const int WmHotkey = 0x0312;
-    private const int HwndMessage = -3;
     private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     private const uint ModAlt = 0x0001;
@@ -22,7 +19,7 @@ internal sealed class Hotkeys : IDisposable
     private const uint ModWin = 0x0008;
     private const uint ModNoRepeat = 0x4000;
 
-    private readonly HwndSource _source;
+    private readonly nint _handle;
     private readonly ILog _log;
     private readonly Dictionary<int, Action> _actions = [];
     private readonly List<int> _registered = [];
@@ -30,17 +27,10 @@ internal sealed class Hotkeys : IDisposable
     private int _nextId = 1;
     private bool _disposed;
 
-    public Hotkeys(ILog log)
+    public Hotkeys(ILog log, nint handle)
     {
         _log = log;
-        _source = new HwndSource(new HwndSourceParameters("OverlayForTS6Hotkeys")
-        {
-            ParentWindow = new IntPtr(HwndMessage),
-            WindowStyle = 0,
-            Width = 0,
-            Height = 0,
-        });
-        _source.AddHook(WndProc);
+        _handle = handle;
     }
 
     public readonly record struct Binding(string Spec, string Name, Action Action);
@@ -63,7 +53,7 @@ internal sealed class Hotkeys : IDisposable
             }
 
             var id = _nextId++;
-            if (!RegisterHotKey(_source.Handle, id, modifiers | ModNoRepeat, virtualKey))
+            if (!RegisterHotKey(_handle, id, modifiers | ModNoRepeat, virtualKey))
             {
                 var code = Marshal.GetLastWin32Error();
                 errors.Add(code == ErrorHotkeyAlreadyRegistered
@@ -79,14 +69,9 @@ internal sealed class Hotkeys : IDisposable
         return errors;
     }
 
-    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    public void Invoke(int id)
     {
-        if (msg != WmHotkey || !_actions.TryGetValue((int)wParam, out var action))
-        {
-            return 0;
-        }
-
-        handled = true;
+        if (!_actions.TryGetValue(id, out var action)) return;
         try
         {
             action();
@@ -95,15 +80,13 @@ internal sealed class Hotkeys : IDisposable
         {
             _log.Error($"hotkey action failed: {ex}");
         }
-
-        return 0;
     }
 
     private void UnregisterAll()
     {
         foreach (var id in _registered)
         {
-            UnregisterHotKey(_source.Handle, id);
+            UnregisterHotKey(_handle, id);
         }
 
         _registered.Clear();
@@ -172,8 +155,6 @@ internal sealed class Hotkeys : IDisposable
 
         _disposed = true;
         UnregisterAll();
-        _source.RemoveHook(WndProc);
-        _source.Dispose();
     }
 
     [DllImport("user32.dll", SetLastError = true)]
