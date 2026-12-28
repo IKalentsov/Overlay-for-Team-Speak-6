@@ -15,6 +15,12 @@ internal static class UpdateDialog
         Не удаляйте папку установки целиком, чужие файлы, %TEMP% или .net.
         """;
 
+    public static bool ConfirmReset(string fields) =>
+        MessageBox(0, $"Обновление сбросит следующие настройки к значениям по умолчанию:\n\n{fields}\n\n" +
+            "Остальные настройки сохранятся. После установки старые значения будут удалены.\n\n" +
+            "Нажмите ОК для обновления или «Отмена», чтобы остаться на текущей версии.",
+            "Сброс настроек при обновлении", 0x131) == 1; // OK/Cancel, предупреждение, по умолчанию отмена
+
     public static unsafe void Show(ReleaseResult release, Exception error)
     {
         var reason = error switch

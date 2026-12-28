@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using OverlayForTS6.Core.Config;
 
 namespace OverlayForTS6.Core.Tests.Config;
@@ -85,22 +86,83 @@ public sealed class ConfigLoaderTests : IDisposable
     }
 
     [Fact]
-    public void Save_RoundTripsConfig()
+    public void KeyUpdate_PreservesPendingEditsAndUnknownFieldsAfterRestart()
     {
-        var config = new OverlayConfig
+        const string json = """
+            {"overlay":{"x":-420,"y":177,"width":455,"fontSize":18},
+             "hotkeys":{"moveMode":"Ctrl+F8"},"custom":[42]}
+            """;
+        File.WriteAllText(ConfigPath, json);
+        var loaded = ConfigLoader.Load(ConfigPath).Config;
+        File.WriteAllText(ConfigPath, json.Replace("-420", "-650"));
+
+        ConfigLoader.SaveApiKey(ConfigPath, loaded.TeamSpeak, "new");
+
+        var restarted = ConfigLoader.Load(ConfigPath).Config;
+        Assert.Equal(-650, restarted.Overlay.X);
+        Assert.Equal(177, restarted.Overlay.Y);
+        Assert.Equal(455, restarted.Overlay.Width);
+        Assert.Equal(18, restarted.Overlay.FontSize);
+        Assert.Equal("Ctrl+F8", restarted.Hotkeys.MoveMode);
+        Assert.Equal("new", restarted.TeamSpeak.ApiKey);
+        Assert.Equal(42, JsonNode.Parse(File.ReadAllText(ConfigPath))!["custom"]![0]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void ChangesOnlyRequestedFields()
+    {
+        File.WriteAllText(ConfigPath, """
+            {"TeamSpeak":{"apiKey":"old","extra":1},"overlay":{"custom":true},"other":42}
+            """);
+        var loaded = ConfigLoader.Load(ConfigPath).Config;
+        ConfigLoader.SaveApiKey(ConfigPath, loaded.TeamSpeak, "");
+        ConfigLoader.SavePosition(ConfigPath, loaded.Overlay, 40, 40);
+        ConfigLoader.SaveLogLevel(ConfigPath, loaded.LogLevel, "info");
+        var expected = JsonNode.Parse("""
+            {"TeamSpeak":{"apiKey":"","extra":1},"overlay":{"custom":true,"x":40,"y":40},"other":42,"logLevel":"info"}
+            """);
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(File.ReadAllText(ConfigPath))));
+    }
+
+    [Theory]
+    [InlineData("{\"teamSpeak\":{\"apiKey\":\"secret\"}")]
+    [InlineData("{\"overlay\":{\"width\":\"bad\"}}")]
+    [InlineData("null")]
+    public void InvalidConfigCannotBeOverwritten(string json)
+    {
+        File.WriteAllText(ConfigPath, json);
+        var loaded = ConfigLoader.Load(ConfigPath);
+        Assert.False(loaded.IsUsable);
+        Assert.DoesNotContain("secret", string.Join(" ", loaded.Issues));
+        Assert.Throws<System.Text.Json.JsonException>(() => ConfigLoader.SaveApiKey(ConfigPath, loaded.Config.TeamSpeak, "new"));
+        Assert.Throws<System.Text.Json.JsonException>(() => ConfigLoader.SavePosition(ConfigPath, loaded.Config.Overlay, 1, 2));
+        Assert.Throws<System.Text.Json.JsonException>(() => ConfigLoader.SaveLogLevel(ConfigPath, "off", "info"));
+        Assert.Equal(json, File.ReadAllText(ConfigPath));
+    }
+
+    [Fact]
+    public void ExternalChangesWinForSameSettingOrDifferentConnection()
+    {
+        const string json = """{"teamSpeak":{"port":6000},"logLevel":"debug"}""";
+        File.WriteAllText(ConfigPath, json);
+        Assert.Throws<IOException>(() => ConfigLoader.SaveApiKey(ConfigPath, new(), "new"));
+        Assert.Throws<IOException>(() => ConfigLoader.SaveLogLevel(ConfigPath, "off", "info"));
+        Assert.Equal(json, File.ReadAllText(ConfigPath));
+    }
+
+    [Fact]
+    public void ConflictOrBlockedReplacementLeavesOriginalIntact()
+    {
+        const string json = """{"overlay":{"x":-650}}""";
+        File.WriteAllText(ConfigPath, json);
+        Assert.Throws<IOException>(() => ConfigLoader.SavePosition(ConfigPath, new(), 1, 2));
+        if (OperatingSystem.IsWindows())
         {
-            TeamSpeak = new TeamSpeakConfig { Port = 6010, ApiKey = "abc" },
-            Overlay = new OverlayOptions { X = 7, Y = 9, Width = 500 },
-        };
-
-        ConfigLoader.Save(ConfigPath, config);
-        var result = ConfigLoader.Load(ConfigPath);
-
-        Assert.Equal(6010, result.Config.TeamSpeak.Port);
-        Assert.Equal("abc", result.Config.TeamSpeak.ApiKey);
-        Assert.Equal(7, result.Config.Overlay.X);
-        Assert.Equal(500, result.Config.Overlay.Width);
-        Assert.Empty(result.Issues);
+            using var busy = File.OpenRead(ConfigPath);
+            Assert.ThrowsAny<IOException>(() => ConfigLoader.SaveLogLevel(ConfigPath, "off", "info"));
+        }
+        Assert.Equal(json, File.ReadAllText(ConfigPath));
+        Assert.Single(Directory.GetFiles(_dir));
     }
 
     [Fact]

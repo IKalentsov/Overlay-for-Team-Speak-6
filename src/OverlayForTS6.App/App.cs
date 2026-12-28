@@ -163,7 +163,7 @@ internal sealed class App(MessageLoop loop)
         if (_shuttingDown) return;
         if (result.Tag is { } tag)
         {
-            _tray?.OfferUpdate(tag, consent => result.Respond(consent, BeginInstall));
+            _tray?.OfferUpdate(tag, consent => result.Respond(consent, BeginInstall, UpdateDialog.ConfirmReset));
         }
         else if (_manual)
         {
@@ -456,16 +456,23 @@ internal sealed class App(MessageLoop loop)
             return;
         }
 
-        _config = _config with { TeamSpeak = _config.TeamSpeak with { ApiKey = apiKey } };
+        var previous = _config.TeamSpeak;
+        _config = _config with { TeamSpeak = previous with { ApiKey = apiKey } };
         try
         {
-            ConfigLoader.Save(_configPath, _config);
+            ConfigLoader.SaveApiKey(_configPath, previous, apiKey);
             _log?.Info(string.IsNullOrEmpty(apiKey) ? "apiKey cleared in config" : "apiKey saved to config");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            _log?.Warn($"could not save apiKey: {ex.Message}");
+            WarnSaveFailed();
         }
+    }
+
+    private void WarnSaveFailed()
+    {
+        _log?.Warn("could not save config: file changed, invalid or unavailable");
+        _tray?.ShowMessage("Настройки не сохранены", "Файл overlay.json изменился, повреждён или недоступен. Проверьте его и повторите действие.");
     }
 
     /// <summary>Одна кнопка в трее: включить/выключить запись логов; состояние пишется в конфиг.</summary>
@@ -502,14 +509,15 @@ internal sealed class App(MessageLoop loop)
             _tray?.SetLoggingEnabled(false);
         }
 
+        var previous = _config.LogLevel;
         _config = _config with { LogLevel = _loggingEnabled ? "info" : "off" };
         try
         {
-            ConfigLoader.Save(_configPath, _config);
+            ConfigLoader.SaveLogLevel(_configPath, previous, _config.LogLevel);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            _log?.Warn($"could not save logLevel: {ex.Message}");
+            WarnSaveFailed();
         }
     }
 
@@ -603,16 +611,17 @@ internal sealed class App(MessageLoop loop)
 
         var x = (int)position.X;
         var y = (int)position.Y;
-        _config = _config with { Overlay = _config.Overlay with { X = x, Y = y } };
+        var previous = _config.Overlay;
+        _config = _config with { Overlay = previous with { X = x, Y = y } };
 
         try
         {
-            ConfigLoader.Save(_configPath, _config);
+            ConfigLoader.SavePosition(_configPath, previous, x, y);
             _log?.Info($"overlay moved to x={x}, y={y}");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            _log?.Warn($"could not save overlay position: {ex.Message}");
+            WarnSaveFailed();
         }
     }
 
