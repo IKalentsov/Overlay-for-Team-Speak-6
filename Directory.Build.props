@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- Единственный источник версии: она же уходит в auth.version (ARCHITECTURE §13).
          Тег релиза — v$(Version). -->
-    <Version>0.1.1-beta.5</Version>
+    <Version>0.1.1-beta.6</Version>
     <!-- без +<git sha> в ProductVersion: версия в exe должна совпадать с тегом -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
