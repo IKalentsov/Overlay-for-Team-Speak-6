@@ -4,54 +4,65 @@ using System.Text.Json.Serialization;
 
 namespace OverlayForTS6.Core.Updates;
 
-public sealed record ReleaseResult(string? Tag, DateTimeOffset NextCheck)
+public sealed record ReleaseResult(string? Tag, string? Digest = null, bool Failed = false)
 {
-    public void Respond(bool consent, Action<string> open)
+    public string Page => $"https://github.com/{ReleaseCheck.Repository}/releases" +
+        (Tag == null ? "" : $"/tag/{Tag}");
+
+    public void Respond(bool consent, Action<ReleaseResult> install)
     {
-        if (consent && Tag is not null)
-        {
-            open($"https://github.com/{ReleaseCheck.Repository}/releases/tag/{Tag}");
-        }
+        if (consent && Tag != null) install(this);
     }
 }
 
-/// <summary>Каналы проекта — X.Y.Z и X.Y.Z-beta.N. Стабильная версия видит только стабильные релизы.</summary>
-public sealed class ReleaseCheck(string statePath, string current)
+public sealed class ReleaseCheck(string current)
 {
-    internal const string Repository = "IKalentsov/Overlay-for-Team-Speak-6";
+    public const string Repository = "IKalentsov/Overlay-for-Team-Speak-6";
+    private Task<ReleaseResult>? _startup, _pending;
+    private readonly Lock _gate = new();
+
+    private sealed record Asset(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("digest")] string? Digest);
 
     private sealed record Release(
         [property: JsonPropertyName("tag_name")] string? Tag,
         [property: JsonPropertyName("draft")] bool? Draft,
-        [property: JsonPropertyName("prerelease")] bool? Prerelease);
+        [property: JsonPropertyName("prerelease")] bool? Prerelease,
+        [property: JsonPropertyName("assets")] Asset?[]? Assets);
 
-    public async Task<ReleaseResult> RunAsync(HttpClient http, DateTimeOffset now, CancellationToken token)
+    public Task<ReleaseResult> StartAsync(HttpClient http, CancellationToken token)
     {
-        var next = now.AddDays(1);
+        lock (_gate) return _startup ??= ManualAsync(http, token);
+    }
+
+    public Task<ReleaseResult> ManualAsync(HttpClient http, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (_pending is not { IsCompleted: false })
+                _pending = Task.Run(() => QueryAsync(http, token), token);
+            return _pending;
+        }
+    }
+
+    private async Task<ReleaseResult> QueryAsync(HttpClient http, CancellationToken token)
+    {
         try
         {
-            if (File.Exists(statePath) &&
-                long.TryParse(await File.ReadAllTextAsync(statePath, token), out var ticks) &&
-                ticks > now.UtcTicks && ticks <= DateTimeOffset.MaxValue.Ticks)
-            {
-                return new(null, new DateTimeOffset(ticks, TimeSpan.Zero));
-            }
-
-            // Фиксируем попытку до запроса, включая офлайн, лимит API и выход во время проверки.
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(statePath))!);
-            await File.WriteAllTextAsync(statePath, next.UtcTicks.ToString(CultureInfo.InvariantCulture), token);
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"https://api.github.com/repos/{Repository}/releases?per_page=100");
             request.Headers.UserAgent.ParseAdd($"OverlayForTS6/{current}");
             using var response = await http.SendAsync(request, token);
             if (!response.IsSuccessStatusCode)
             {
-                return new(null, next);
+                return new(null, Failed: true);
             }
 
             var releases = JsonSerializer.Deserialize<Release?[]>(await response.Content.ReadAsByteArrayAsync(token));
-            string? best = null;
-            foreach (var release in releases ?? [])
+            if (releases == null) return new(null, Failed: true);
+            ReleaseResult best = new(null);
+            foreach (var release in releases)
             {
                 if (release is not { Draft: false, Tag: { } tag, Prerelease: { } preview } ||
                     preview != tag.Contains("-beta.", StringComparison.Ordinal) || !IsUpgrade(current, tag))
@@ -59,18 +70,19 @@ public sealed class ReleaseCheck(string statePath, string current)
                     continue;
                 }
 
-                if (best is null || Parse(tag[1..]) > Parse(best[1..]))
+                if (best.Tag is null || Parse(tag[1..]) > Parse(best.Tag[1..]))
                 {
-                    best = tag;
+                    var asset = release.Assets?.FirstOrDefault(a => a?.Name == "OverlayForTS6.exe");
+                    best = new(tag, asset?.Digest);
                 }
             }
 
-            return new(best, next);
+            return best;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException
                                    or JsonException || ex is OperationCanceledException && !token.IsCancellationRequested)
         {
-            return new(null, next);
+            return new(null, Failed: true);
         }
     }
 
