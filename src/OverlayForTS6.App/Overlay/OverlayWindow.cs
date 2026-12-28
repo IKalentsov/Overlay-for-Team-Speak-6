@@ -75,7 +75,7 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
         Position(_theme, _renderer.ContentSize, new(GetSystemMetrics(0), GetSystemMetrics(1)));
 
     internal static Pair Position(OverlayOptions options, Pair content, Pair screen) =>
-        new(options.X ?? Math.Max(0, (screen.X - content.X) / 2),
+        new(options.X ?? 50,
             options.Y ?? Math.Max(0, (screen.Y - content.Y) / 2));
 
     private void Draw()
