@@ -2,7 +2,10 @@ using OverlayForTS6.Core.TeamSpeak;
 
 namespace OverlayForTS6.Core.State;
 
-public sealed record ChannelClient(int Id, int ChannelId, string Nickname, bool InputMuted, bool Talking);
+public sealed record ChannelClient(int Id, int ChannelId, string Nickname, bool InputMuted, bool Talking)
+{
+    public bool MutedSpeech { get; init; }
+}
 
 /// <summary>
 /// Иммутабельный снимок того, что показывает оверлей (ARCHITECTURE §4). Все клиенты соединения
