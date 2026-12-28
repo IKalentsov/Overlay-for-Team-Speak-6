@@ -56,14 +56,26 @@ public class OverlayTests
     }
 
     [Theory]
-    [InlineData(null, null, 860, 515)]
+    [InlineData(null, null, 50, 515)]
+    [InlineData(null, -20, 50, -20)]
     [InlineData(40, 40, 40, 40)]
     [InlineData(-300, 0, -300, 0)]
     [InlineData(10, null, 10, 515)]
-    public void CenterOnlyUnsetCoordinates(int? x, int? y, int left, int top)
+    public void ApplyDefaultsOnlyToUnsetCoordinates(int? x, int? y, int left, int top)
     {
         var point = OverlayWindow.Position(new() { X = x, Y = y }, new(200, 50), new(1920, 1080));
         Assert.Equal(left, point.X);
+        Assert.Equal(top, point.Y);
+    }
+
+    [Theory]
+    [InlineData(120, 50, 515)]
+    [InlineData(400, 50, 515)]
+    [InlineData(400, 150, 465)]
+    public void KeepLeftMarginAndCenterVerticallyAsContentChanges(int width, int height, int top)
+    {
+        var point = OverlayWindow.Position(new(), new(width, height), new(1920, 1080));
+        Assert.Equal(50, point.X);
         Assert.Equal(top, point.Y);
     }
 
