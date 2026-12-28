@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using OverlayForTS6.Core.Updates;
+using OverlayForTS6.Core.Config;
 using Xunit;
 
 namespace OverlayForTS6.App.Tests;
@@ -24,6 +25,42 @@ public sealed class UpdateInstallTests : IDisposable
     }
 
     public void Dispose() => Directory.Delete(_dir, true);
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("overlay.width, hotkeys.moveMode", false)]
+    [InlineData("overlay.width, hotkeys.moveMode", true)]
+    public async Task RestartPreservesCompatibleSettingsAndRollsBackOnFailure(string? reset, bool crash)
+    {
+        const string json = """
+            {"overlay":{"x":40,"y":40,"width":455,"fontSize":18},"hotkeys":{"moveMode":"Ctrl+F8"},"custom":true}
+            """;
+        File.WriteAllText(Config, json);
+        var install = new UpdateInstall(Exe, new(Tag, Digest, ResetFields: reset));
+        using var http = new HttpClient(new Download());
+        await install.DownloadAsync(http, "0.0.0-beta.0", TestContext.Current.CancellationToken);
+        void Apply() => install.ReplaceAndStart(() =>
+        {
+            var loaded = ConfigLoader.Load(Config).Config;
+            Assert.Equal(40, loaded.Overlay.X);
+            Assert.Equal(40, loaded.Overlay.Y);
+            Assert.Equal(18, loaded.Overlay.FontSize);
+            Assert.Equal(reset == null ? 455 : 320, loaded.Overlay.Width);
+            Assert.Equal(reset == null ? "Ctrl+F8" : "Ctrl+Alt+F10", loaded.Hotkeys.MoveMode);
+            Assert.Contains("custom", File.ReadAllText(Config));
+            if (crash) throw new IOException("startup failed");
+            ConfigLoader.SaveApiKey(Config, loaded.TeamSpeak, "new");
+            Assert.Equal(loaded.Overlay, ConfigLoader.Load(Config).Config.Overlay);
+        });
+        if (crash)
+        {
+            Assert.Throws<IOException>(Apply);
+            Assert.Equal("old", File.ReadAllText(Exe));
+            Assert.Equal(json, File.ReadAllText(Config));
+        }
+        else Apply();
+        Assert.Single(Directory.GetFiles(_dir, "overlay.json*"));
+    }
 
     [Theory]
     [InlineData("success")]

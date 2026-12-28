@@ -63,6 +63,39 @@ public sealed class ReleaseCheckTests
         Assert.Equal(3, handler.Count);
     }
 
+    [Theory]
+    [InlineData("v2.0.0 overlay.custom")]
+    [InlineData("v2.0.0 teamSpeak")]
+    [InlineData("v2.0.0 overlay.width, custom")]
+    [InlineData("v3.0.0 overlay.x")]
+    public async Task InvalidResetDoesNotOfferInstallation(string marker)
+    {
+        using var http = new HttpClient(new Handler(200, $$"""
+            [{"tag_name":"v2.0.0","draft":false,"prerelease":false,"body":"Config-Reset: {{marker}}"}]
+            """));
+        var release = await new ReleaseCheck("1.0.0").ManualAsync(http, TestContext.Current.CancellationToken);
+        Assert.True(release.Failed);
+        Assert.Null(release.Tag);
+    }
+
+    [Fact]
+    public async Task OnlyNewResetsRequireExplicitConsent()
+    {
+        using var http = new HttpClient(new Handler(200, """
+            [{"tag_name":"v3.0.0","draft":false,"prerelease":false,
+              "body":"Config-Reset: v1.0.0 overlay.x\r\nConfig-Reset: v2.0.0 overlay.width, hotkeys.moveMode"}]
+            """));
+        var release = await new ReleaseCheck("1.0.0").ManualAsync(http, TestContext.Current.CancellationToken);
+        Assert.Equal("overlay.width, hotkeys.moveMode", release.ResetFields);
+        int installs = 0;
+        release.Respond(false, _ => installs++, _ => throw new Exception());
+        release.Respond(true, _ => installs++);
+        release.Respond(true, _ => installs++, _ => false);
+        Assert.Equal(0, installs);
+        release.Respond(true, _ => installs++, fields => fields == release.ResetFields);
+        Assert.Equal(1, installs);
+    }
+
     [Fact]
     public async Task ManualRequestsJoinStartup()
     {

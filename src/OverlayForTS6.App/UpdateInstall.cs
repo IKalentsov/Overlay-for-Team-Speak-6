@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using OverlayForTS6.Core.Updates;
+using OverlayForTS6.Core.Config;
 
 namespace OverlayForTS6.App;
 
@@ -99,16 +100,20 @@ internal sealed class UpdateInstall(string exe, ReleaseResult release)
         {
             File.Replace(Temporary, exe, Backup);
             _ownsDownload = false;
+            Action? restoreSettings = null;
             try
             {
                 // Проверяем повторно и запрещаем запись/переименование до запуска.
                 using var verified = Verify(exe);
+                if (release.ResetFields is { } fields)
+                    restoreSettings = ConfigLoader.ResetForUpdate(Path.Combine(Path.GetDirectoryName(exe)!, "overlay.json"), fields);
                 start();
             }
             catch
             {
                 // Работающий старый exe нельзя открыть на запись как источник File.Replace.
                 File.Move(Backup, exe, overwrite: true);
+                restoreSettings?.Invoke();
                 throw;
             }
         }
