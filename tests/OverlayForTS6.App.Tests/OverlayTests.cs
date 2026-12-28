@@ -72,6 +72,36 @@ public class OverlayTests
     }
 
     [Fact]
+    public void MutedSpeech_OnlyRecolorsOwnIconAndRestoresItAfterSilence()
+    {
+        using var renderer = new Renderer();
+        var options = new OverlayOptions { Background = "#80000000" };
+        var metrics = Metrics.Scale(options, 96);
+        var muted = Idle with { InputMuted = true };
+        RowVisual[] rows = [new(muted, .35), new(muted with { Id = 8 }, .35)];
+        renderer.Layout(rows, options, 96);
+        var normal = renderer.Compose(rows, 0).ToArray();
+        Assert.True(rows[0].Update(muted with { MutedSpeech = true }, .35, 1));
+        renderer.Layout(rows, options, 96);
+        var warning = renderer.Compose(rows, 1);
+        int width = normal.Length / (2 * (metrics.Height + metrics.Gap));
+        int changed = 0;
+        for (int i = 0; i < normal.Length; i++)
+        {
+            if (normal[i] == warning[i]) continue;
+            Assert.True(i / width < metrics.Height);
+            Assert.InRange(i % width, width - metrics.Padding - metrics.Font, width - metrics.Padding - 1);
+            Assert.Equal(0u, warning[i] & 0xffff);
+            Assert.True((warning[i] & 0xff0000) > 0);
+            changed++;
+        }
+        Assert.True(changed > 0);
+        Assert.True(rows[0].Update(muted, .35, 2));
+        renderer.Layout(rows, options, 96);
+        Assert.Equal(normal, renderer.Compose(rows, 2).ToArray());
+    }
+
+    [Fact]
     public void TranslucentPlateIsPremultipliedAndIndependentOfText()
     {
         var plate = Renderer.Premultiply(0x80ff8000, 1);

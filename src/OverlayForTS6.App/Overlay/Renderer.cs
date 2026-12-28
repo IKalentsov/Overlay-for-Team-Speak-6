@@ -58,7 +58,8 @@ internal sealed unsafe class Renderer : IDisposable
         GdiFlush();
         for (int i = 0; i < pixels.Length; i++) _mask[i] = (byte)pixels[i];
         for (int i = 0; i < rows.Length; i++)
-            if (rows[i].Client.InputMuted) Microphone(i * (m.Height + m.Gap), widths[i] - m.Padding - m.Font);
+            if (rows[i].Client.InputMuted)
+                Microphone(i * (m.Height + m.Gap), widths[i] - m.Padding - m.Font, rows[i].Client.MutedSpeech);
     }
 
     private void Replace(ref nint current, ref nint original, nint next)
@@ -115,7 +116,7 @@ internal sealed unsafe class Renderer : IDisposable
     }
 
     // Расстояние до контура в исходной сетке 24×24. Сглаживание на один физический пиксель.
-    private void Microphone(int top, int left)
+    private void Microphone(int top, int left, bool warning)
     {
         int size = _metrics.Font;
         double scale = size / 24.0;
@@ -132,21 +133,28 @@ internal sealed unsafe class Renderer : IDisposable
             double t = Math.Clamp((x * 8 + (y - 12) * 9) / 145, -1, 1);
             double slash = double.Hypot(x - 8 * t, y - 12 - 9 * t) - .2;
             double distance = Math.Min(slash, Math.Min(Math.Min(capsule, arc), Math.Min(stem, foot)));
-            _mask[(top + offset + j) * _size.X + left + i] = (byte)(255 * Math.Clamp(.5 + (1 - distance) * scale, 0, 1));
+            int index = (top + offset + j) * _size.X + left + i;
+            byte coverage = (byte)(255 * Math.Clamp(.5 + (1 - distance) * scale, 0, 1));
+            // Красный значок остаётся ярким независимо от затухания ника.
+            if (warning) _background[index] = ForegroundOver(_background[index], coverage, red: true);
+            _mask[index] = warning ? (byte)0 : coverage;
         }
     }
 
-    internal static uint WhiteOver(uint background, uint alpha)
+    internal static uint WhiteOver(uint background, uint alpha) => ForegroundOver(background, alpha, red: false);
+
+    private static uint ForegroundOver(uint background, uint alpha, bool red)
     {
         if (alpha == 0) return background;
         uint inverse = 255 - alpha;
+        uint greenBlue = red ? 0 : alpha;
         return ((alpha + (background >> 24) * inverse / 255) << 24) |
             ((alpha + (background >> 16 & 255) * inverse / 255) << 16) |
-            ((alpha + (background >> 8 & 255) * inverse / 255) << 8) |
-            (alpha + (background & 255) * inverse / 255);
+            ((greenBlue + (background >> 8 & 255) * inverse / 255) << 8) |
+            (greenBlue + (background & 255) * inverse / 255);
     }
 
-    public void Draw(nint hwnd, Pair position, RowVisual[] rows, long now)
+    internal ReadOnlySpan<uint> Compose(RowVisual[] rows, long now)
     {
         int stride = _size.X * (_metrics.Height + _metrics.Gap);
         for (int row = 0; row < rows.Length; row++)
@@ -155,6 +163,12 @@ internal sealed unsafe class Renderer : IDisposable
             for (int i = row * stride; i < (row + 1) * stride; i++)
                 _bits[i] = WhiteOver(_background[i], _mask[i] * opacity / 255);
         }
+        return new ReadOnlySpan<uint>(_bits, _size.X * _size.Y);
+    }
+
+    public void Draw(nint hwnd, Pair position, RowVisual[] rows, long now)
+    {
+        Compose(rows, now);
         Pair origin = default;
         uint blend = 0x01ff0000; // AC_SRC_OVER, SourceConstantAlpha=255, AC_SRC_ALPHA
         if (!UpdateLayeredWindow(hwnd, 0, ref position, ref _size, _dc, ref origin, 0, ref blend, 2))

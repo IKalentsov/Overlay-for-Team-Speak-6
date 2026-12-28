@@ -77,13 +77,14 @@ public static class ChannelReducer
 
         var client = snapshot.Clients[index];
         var talking = Talking(evt.Talking, client.InputMuted);
-        if (client.Talking == talking)
+        var mutedSpeech = evt.Talking && client.InputMuted && snapshot.Connected && client.Id == snapshot.SelfClientId;
+        if (client.Talking == talking && client.MutedSpeech == mutedSpeech)
         {
             return snapshot;
         }
 
         var clients = snapshot.Clients.ToList();
-        clients[index] = client with { Talking = talking };
+        clients[index] = client with { Talking = talking, MutedSpeech = mutedSpeech };
         return snapshot with { Clients = clients };
     }
 
@@ -100,11 +101,9 @@ public static class ChannelReducer
         var properties = evt.Properties;
 
         // clientPropertiesUpdated присылает объект целиком — заменяем, не мержим по полям.
-        clients[index] = previous with
+        clients[index] = WithMicrophone(snapshot, previous, properties.InputMuted, properties.FlagTalking) with
         {
             Nickname = properties.Nickname,
-            InputMuted = properties.InputMuted,
-            Talking = Talking(properties.FlagTalking ?? previous.Talking, properties.InputMuted),
         };
 
         return snapshot with { Clients = clients };
@@ -135,6 +134,7 @@ public static class ChannelReducer
                 Nickname = evt.Properties?.Nickname ?? previous.Nickname,
                 InputMuted = inputMuted,
                 Talking = Talking(evt.Properties?.FlagTalking ?? previous.Talking, inputMuted),
+                MutedSpeech = false,
             };
         }
         else
@@ -167,12 +167,19 @@ public static class ChannelReducer
         }
 
         var clients = snapshot.Clients.ToList();
-        clients[index] = clients[index] with
-        {
-            InputMuted = evt.NewValue,
-            Talking = evt.NewValue ? false : clients[index].Talking,
-        };
+        clients[index] = WithMicrophone(snapshot, clients[index], evt.NewValue, null);
         return snapshot with { Clients = clients };
+    }
+
+    private static ChannelClient WithMicrophone(ChannelSnapshot snapshot, ChannelClient client, bool muted, bool? flagTalking)
+    {
+        var active = flagTalking ?? (client.Talking || client.MutedSpeech);
+        return client with
+        {
+            InputMuted = muted,
+            Talking = Talking(active, muted),
+            MutedSpeech = active && muted && snapshot.Connected && client.Id == snapshot.SelfClientId,
+        };
     }
 
     private static ChannelSnapshot OnConnectStatus(ChannelSnapshot snapshot, ConnectStatusChangedEvent evt)
@@ -180,6 +187,14 @@ public static class ChannelReducer
         if (evt.Disconnected)
         {
             return ChannelSnapshot.Empty;
+        }
+
+        if ((!evt.Connected || (evt.ClientId ?? snapshot.SelfClientId) != snapshot.SelfClientId)
+            && snapshot.Self is { MutedSpeech: true } self)
+        {
+            var clients = snapshot.Clients.ToList();
+            clients[clients.IndexOf(self)] = self with { MutedSpeech = false };
+            snapshot = snapshot with { Clients = clients };
         }
 
         if (evt.Connected)
@@ -217,7 +232,7 @@ public static class ChannelReducer
 
     /// <summary>
     /// Выключенный микрофон важнее talkStatus: TS6 продолжает слать status=1, пока клиент
-    /// нажимает кнопку передачи, даже если вход замьючен. Подсвечивать такого человека нельзя.
+    /// нажимает кнопку передачи, даже если вход замьючен. Это не слышимая речь.
     /// </summary>
     private static bool Talking(bool talking, bool inputMuted) => talking && !inputMuted;
 }

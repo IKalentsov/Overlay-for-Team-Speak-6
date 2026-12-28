@@ -17,7 +17,8 @@ internal sealed class RowVisual(ChannelClient client, double opacity)
 
     public bool Update(ChannelClient next, double target, long now)
     {
-        bool layout = next.Nickname != Client.Nickname || next.InputMuted != Client.InputMuted;
+        bool layout = next.Nickname != Client.Nickname || next.InputMuted != Client.InputMuted
+            || next.MutedSpeech != Client.MutedSpeech;
         Client = next;
         if (_to != target)
         {
