@@ -6,8 +6,8 @@
     "apiKey": ""
   },
   "overlay": {
-    "x": 40,
-    "y": 40,
+    "x": null,
+    "y": null,
     "width": 320,
     "maxRows": 12,
     "opacityIdle": 0.35,

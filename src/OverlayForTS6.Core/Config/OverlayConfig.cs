@@ -28,9 +28,9 @@ public sealed record TeamSpeakConfig
 
 public sealed record OverlayOptions
 {
-    public int X { get; init; } = 40;
+    public int? X { get; init; }
 
-    public int Y { get; init; } = 40;
+    public int? Y { get; init; }
 
     public int Width { get; init; } = 320;
 

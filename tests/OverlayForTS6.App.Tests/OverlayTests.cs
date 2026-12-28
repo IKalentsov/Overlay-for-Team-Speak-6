@@ -55,6 +55,18 @@ public class OverlayTests
         Assert.Equal(m.Width, m.RowWidth(10000, true));
     }
 
+    [Theory]
+    [InlineData(null, null, 860, 515)]
+    [InlineData(40, 40, 40, 40)]
+    [InlineData(-300, 0, -300, 0)]
+    [InlineData(10, null, 10, 515)]
+    public void CenterOnlyUnsetCoordinates(int? x, int? y, int left, int top)
+    {
+        var point = OverlayWindow.Position(new() { X = x, Y = y }, new(200, 50), new(1920, 1080));
+        Assert.Equal(left, point.X);
+        Assert.Equal(top, point.Y);
+    }
+
     [Fact]
     public void MouseCoordinatesRemainSignedOutsideWindow()
     {
