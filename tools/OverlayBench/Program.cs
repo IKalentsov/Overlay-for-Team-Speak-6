@@ -195,7 +195,7 @@ try
         var windows = WindowsOfProcess();
         var tray = windows.First(w => HasIcon(w.h));
         bool native = tray.name == "TS6.Shell";
-        PostMessage(tray.h, native ? 0x8002 : 0x800, 1, exit ? 0x205 : 0x202);
+        PostMessage(tray.h, native ? 0x8002 : 0x800, 1, exit && mode != "startup" ? 0x205 : 0x202);
         Thread.Sleep(350);
         if (exit)
         {
@@ -204,7 +204,7 @@ try
             if (mode == "profile") Thread.Sleep(12000);
         }
         var menu = WindowsOfProcess().FirstOrDefault(w => IsWindowVisible(w.h) &&
-            (w.name.StartsWith("WindowsForms10.") || w.name == "#32768")).h;
+            (w.name.StartsWith("WindowsForms10.Window.20808.") || w.name == "#32768")).h;
         if (menu == 0) throw new Exception("Menu missing");
         if (native)
         {
