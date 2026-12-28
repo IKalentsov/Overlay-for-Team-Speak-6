@@ -18,7 +18,7 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
     private bool _moving, _dragging, _timer;
     public bool IsVisible { get; private set; }
 
-    public void Show(IReadOnlyList<ChannelClient> clients, OverlayOptions options, int selfClientId)
+    public void Show(IReadOnlyList<ChannelClient> clients, OverlayOptions options)
     {
         bool layout = _theme != options;
         _theme = options;
@@ -36,7 +36,7 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
             _rows = ordered;
         }
         for (int i = 0; i < clients.Count; i++)
-            layout |= _rows[i].Update(clients[i], Opacity(clients[i]), now, clients[i].Id == selfClientId);
+            layout |= _rows[i].Update(clients[i], Opacity(clients[i]), now);
 
         if (layout || !IsVisible) Layout();
         else if (!_timer && Animating(now)) StartTimer();
@@ -81,9 +81,6 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
     private void Draw()
     {
         long now = Environment.TickCount64;
-        foreach (var row in _rows)
-            if (row.ExpireWarning(now))
-                _renderer.Layout(_rows, _theme, GetDpiForWindow(_handle));
         _renderer.Draw(_handle, _position, _rows, now);
         if (!Animating(now)) StopTimer();
         else if (!_timer) StartTimer();
@@ -103,7 +100,6 @@ internal sealed class OverlayWindow(OverlayOptions initial, Action<Pair> moved) 
         IsVisible = false;
         EndMove(false);
         StopTimer();
-        _rows = [];
         ShowWindow(_handle, 0);
     }
 

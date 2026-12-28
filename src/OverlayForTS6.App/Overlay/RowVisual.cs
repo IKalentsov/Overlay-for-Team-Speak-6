@@ -8,37 +8,17 @@ internal sealed class RowVisual(ChannelClient client, double opacity)
     public ChannelClient Client { get; private set; } = client;
     private double _from = opacity, _to = opacity;
     private long _start;
-    private long _warningUntil;
-    private const int MinimumWarningMs = 600;
     public const int Duration = 120;
-    public bool ShowWarning => Client.MutedSpeech || _warningUntil != 0;
 
     public double Opacity(long now) =>
         _from + (_to - _from) * Math.Clamp((now - _start) / (double)Duration, 0, 1);
 
-    public bool Animating(long now) => (_from != _to && now - _start < Duration)
-        || (_warningUntil != 0 && !Client.MutedSpeech);
+    public bool Animating(long now) => _from != _to && now - _start < Duration;
 
-    public bool ExpireWarning(long now)
+    public bool Update(ChannelClient next, double target, long now)
     {
-        if (_warningUntil == 0 || now < _warningUntil) return false;
-        _warningUntil = 0;
-        return !Client.MutedSpeech;
-    }
-
-    public bool Update(ChannelClient next, double target, long now, bool isSelf = false)
-    {
-        bool warning = ShowWarning;
-        // При выключении микрофона TS может сбросить активность в том же кадре.
-        // Удерживаем только цвет своего значка, не продлевая речь в модели.
-        if (!isSelf || !next.InputMuted || next.ChannelId != Client.ChannelId)
-            _warningUntil = 0;
-        else if (Client.Talking)
-            _warningUntil = now + MinimumWarningMs;
-        else
-            ExpireWarning(now);
-
-        bool layout = next.Nickname != Client.Nickname || next.InputMuted != Client.InputMuted;
+        bool layout = next.Nickname != Client.Nickname || next.InputMuted != Client.InputMuted
+            || next.MutedSpeech != Client.MutedSpeech;
         Client = next;
         if (_to != target)
         {
@@ -46,7 +26,7 @@ internal sealed class RowVisual(ChannelClient client, double opacity)
             _start = now;
             _to = target;
         }
-        return layout || warning != ShowWarning;
+        return layout;
     }
 }
 
