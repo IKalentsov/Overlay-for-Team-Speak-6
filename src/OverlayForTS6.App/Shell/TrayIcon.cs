@@ -12,21 +12,23 @@ internal sealed class TrayIcon : IDisposable
     private readonly int _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     private readonly nint _idle, _live;
     private readonly ILog _log;
+    private readonly string _version;
     private IconData _data;
     private bool _logging, _menuOpen;
     private string? _tag;
     private Action<bool>? _respond;
 
-    public TrayIcon(nint owner, ILog log)
+    public TrayIcon(nint owner, ILog log, string version)
     {
         _log = log;
+        _version = version;
         _idle = Dot(0x929292);
         try { _live = Dot(0x53c16a); }
         catch { DestroyIcon(_idle); throw; }
         _data = new IconData
         {
             Size = Marshal.SizeOf<IconData>(), Owner = owner, Id = 1, Message = Callback,
-            Icon = _idle, Tip = "Overlay for TeamSpeak 6", Flags = 1 | 2 | 4
+            Icon = _idle, Tip = FormatTip(_version), Flags = 1 | 2 | 4
         };
         Install();
     }
@@ -73,11 +75,17 @@ internal sealed class TrayIcon : IDisposable
         _respond = null;
     }
 
+    internal static string FormatTip(string version, string? status = null)
+    {
+        var text = $"Overlay for TS6 v{version}";
+        if (!string.IsNullOrEmpty(status)) text += $" — {status}";
+        return text[..Math.Min(text.Length, 120)];
+    }
+
     public void SetStatus(string status, bool live)
     {
         _data.Icon = live ? _live : _idle;
-        var text = $"Overlay for TS6 — {status}";
-        _data.Tip = text[..Math.Min(text.Length, 120)];
+        _data.Tip = FormatTip(_version, status);
         if (!Shell_NotifyIcon(Modify, ref _data)) Install();
     }
 
@@ -100,6 +108,8 @@ internal sealed class TrayIcon : IDisposable
         var respond = _respond;
         try
         {
+            AppendMenu(menu, 1, 0, $"Установлена v{_version}"); // MF_GRAYED
+            AppendMenu(menu, 0x800, 0, null);
             if (_tag != null)
             {
                 AppendMenu(menu, 0, 1, $"Обновить до {_tag}");
