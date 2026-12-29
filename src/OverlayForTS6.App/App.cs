@@ -122,7 +122,7 @@ internal sealed class App(MessageLoop loop)
 
         _log.Info($"started, config={_configPath} ({loaded.Status})");
 
-        _tray = new TrayIcon(loop.Handle, _log);
+        _tray = new TrayIcon(loop.Handle, _log, Version);
         _tray.SetLoggingEnabled(_loggingEnabled);
         _tray.CheckUpdatesClicked += (_, _) => CheckUpdates(manual: true);
         _tray.CheckConnectionClicked += (_, _) => _ = StartConnectionAsync();
